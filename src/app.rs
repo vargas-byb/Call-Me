@@ -69,6 +69,7 @@ pub struct CallMeApp {
     last_change: Instant,
     pub name_input: String,
     pub name_error: bool,
+    pub name_focused: bool,
     pub tab: Tab,
     pub chat: ChatUi,
     pub media: MediaUi,
@@ -88,6 +89,7 @@ impl CallMeApp {
             last_change: Instant::now(),
             name_input: String::new(),
             name_error: false,
+            name_focused: false,
             tab: Tab::Chats,
             chat: ChatUi::default(),
             media: MediaUi::default(),
@@ -149,8 +151,14 @@ impl CallMeApp {
 
     fn ui_nav(&mut self, ui: &mut Ui) {
         Panel::bottom("nav")
-            .frame(Frame::new().fill(theme::SURFACE).inner_margin(Margin::symmetric(4, 6)))
+            .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(4, 6)))
             .show(ui, |ui| {
+                let top = ui.max_rect().top() - 6.0;
+                ui.painter().hline(
+                    ui.max_rect().x_range().expand(4.0),
+                    top,
+                    egui::Stroke::new(1.0, theme::BORDER.gamma_multiply(0.6)),
+                );
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 let tabs = [
                     (Tab::Chats, Icon::Chat, "Conversas"),
@@ -164,13 +172,13 @@ impl CallMeApp {
                     for (tab, icon, label) in tabs {
                         let (rect, resp) = ui.allocate_exact_size(vec2(w, 58.0), Sense::click());
                         let active = self.tab == tab;
-                        let color = if active { theme::ACCENT } else { theme::MUTED };
+                        let color = if active { Color32::BLACK } else { theme::MUTED };
                         let icon_pos = rect.center_top() + vec2(0.0, 19.0);
                         if active {
                             ui.painter().rect_filled(
                                 egui::Rect::from_center_size(icon_pos, vec2(58.0, 32.0)),
                                 egui::CornerRadius::same(16),
-                                theme::ACCENT.gamma_multiply(0.22),
+                                Color32::WHITE,
                             );
                         }
                         theme::paint_icon(ui, icon, icon_pos, 22.0, color);
@@ -208,7 +216,31 @@ impl CallMeApp {
             .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(18, 14)))
             .show(ui, |ui| {
                 ui.label(egui::RichText::new(title).size(26.0).strong().color(theme::TEXT));
+                let r = ui.max_rect();
+                ui.painter().hline(
+                    r.x_range().expand(18.0),
+                    r.bottom() + 14.0,
+                    egui::Stroke::new(1.0, theme::DIVIDER),
+                );
             });
+    }
+
+    /// Fecha a tela de detalhe atual (conversa, nota, perfil, nova publicação).
+    pub fn go_back(&mut self) {
+        match self.tab {
+            Tab::Chats => self.chat.open = None,
+            Tab::Notes => self.notes.open = None,
+            Tab::Me => self.me.editing = false,
+            Tab::Media => {
+                if self.media.composing {
+                    if let Some(old) = self.media.attached.take() {
+                        data::remove_media_file(&old.path);
+                    }
+                    self.media.composing = false;
+                }
+            }
+            Tab::Calls => {}
+        }
     }
 
     /// Apaga tudo e volta para a tela do nome.
@@ -221,6 +253,7 @@ impl CallMeApp {
         self.me = MeUi::default();
         self.name_input.clear();
         self.name_error = false;
+        self.name_focused = false;
         self.tab = Tab::Chats;
         self.save_now();
     }
@@ -230,6 +263,13 @@ impl eframe::App for CallMeApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if let Some(p) = platform::take_picked() {
             self.on_picked(p);
+        }
+        // Botão "voltar" do Android: fecha a tela de detalhe aberta.
+        let back = ctx.input(|i| {
+            i.key_pressed(egui::Key::BrowserBack) || i.key_pressed(egui::Key::Escape)
+        });
+        if back {
+            self.go_back();
         }
         let scale = self.store.scale();
         if (scale - self.applied_scale).abs() > 0.001 {
@@ -251,6 +291,8 @@ impl eframe::App for CallMeApp {
         } else {
             self.ui_home(ui);
         }
+        // Mostra/esconde o teclado do Android conforme há um campo de texto em foco.
+        platform::sync_keyboard(ui.ctx().egui_wants_keyboard_input());
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

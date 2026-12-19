@@ -26,6 +26,31 @@ pub fn set_context(ctx: egui::Context) {
     let _ = CTX.set(ctx);
 }
 
+static KEYBOARD_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Abre/fecha o teclado virtual do Android quando um campo de texto ganha/perde o foco.
+/// (No GameActivity o teclado não abre sozinho de forma confiável.)
+pub fn sync_keyboard(want: bool) {
+    use std::sync::atomic::Ordering;
+    if KEYBOARD_SHOWN.swap(want, Ordering::Relaxed) != want {
+        set_keyboard(want);
+    }
+}
+
+#[cfg(target_os = "android")]
+fn set_keyboard(show: bool) {
+    if let Some(app) = android::app() {
+        if show {
+            app.show_soft_input(true);
+        } else {
+            app.hide_soft_input(true);
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn set_keyboard(_show: bool) {}
+
 pub fn take_picked() -> Option<Picked> {
     PICKED.lock().ok().and_then(|mut g| g.take())
 }
@@ -56,6 +81,10 @@ mod android {
 
     pub fn set_app(app: AndroidApp) {
         let _ = APP.set(app);
+    }
+
+    pub fn app() -> Option<&'static AndroidApp> {
+        APP.get()
     }
 
     fn with_activity<R>(

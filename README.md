@@ -1,10 +1,12 @@
 # Call-Me
 
+Visual todo em **preto e branco**, no estilo do WhatsApp.
+
 App de celular (Android) feito em **Rust** com [egui/eframe](https://github.com/emilk/egui).
 
 ## Telas
 
-1. **Nome**: fundo preto, "Qual o seu nome?", barra arredondada e botão "Enviar".
+1. **Nome**: fundo preto, logo, "Qual o seu nome?", barra arredondada e botão "Continuar". O teclado abre sozinho.
 2. **Olá, {nome}** com barra inferior de cinco abas:
    - **Conversas**: lista e chat no estilo WhatsApp.
    - **Mídias**: feed no estilo Twitter, com foto ou vídeo, título e legenda.

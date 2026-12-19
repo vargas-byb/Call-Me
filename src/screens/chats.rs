@@ -1,7 +1,7 @@
 //! Aba "Conversas", no estilo do WhatsApp: lista de conversas e tela de chat.
 
 use eframe::egui::{
-    self, vec2, Align, CornerRadius, FontId, Frame, Key, Layout, Margin, Modal, Panel,
+    self, vec2, CornerRadius, FontId, Frame, Key, Margin, Modal, Panel,
     RichText, ScrollArea, Sense, Ui,
 };
 
@@ -75,7 +75,7 @@ impl CallMeApp {
         }
         let mut create = false;
         let mut cancel = false;
-        Modal::new(egui::Id::unique("new_chat")).show(ui.ctx(), |ui| {
+        Modal::new(egui::Id::NULL.with("new_chat")).show(ui.ctx(), |ui| {
             ui.set_width(300.0);
             ui.label(RichText::new("Nova conversa").size(22.0).strong());
             ui.add_space(6.0);
@@ -126,7 +126,7 @@ impl CallMeApp {
 
         let mut back = false;
         Panel::top("chat_header")
-            .frame(Frame::new().fill(theme::SURFACE).inner_margin(Margin::symmetric(8, 8)))
+            .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(8, 8)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if theme::icon_button(ui, Icon::Back, 44.0, None, theme::TEXT).clicked() {
@@ -135,6 +135,12 @@ impl CallMeApp {
                     theme::avatar(ui, &name, None, 40.0);
                     ui.label(RichText::new(&name).size(19.0).strong());
                 });
+                let r = ui.max_rect();
+                ui.painter().hline(
+                    r.x_range().expand(8.0),
+                    r.bottom() + 8.0,
+                    egui::Stroke::new(1.0, theme::DIVIDER),
+                );
             });
 
         let mut send = false;
@@ -208,6 +214,11 @@ fn chat_row(ui: &mut Ui, chat: &Chat) -> egui::Response {
 
     let x = av.right() + 14.0;
     let right = rect.right() - 16.0;
+    ui.painter().hline(
+        egui::Rangef::new(x, rect.right()),
+        rect.bottom() - 0.5,
+        egui::Stroke::new(1.0, theme::DIVIDER),
+    );
     let last = chat.messages.last();
     let time = last.map(|m| data::time_ago(m.ts)).unwrap_or_default();
 
@@ -245,33 +256,44 @@ fn chat_row(ui: &mut Ui, chat: &Chat) -> egui::Response {
 }
 
 fn bubble(ui: &mut Ui, m: &Message) {
-    let max_w = ui.available_width() * 0.78;
-    let layout = if m.from_me {
-        Layout::top_down(Align::Max)
+    let avail = ui.available_width();
+    let max_text_w = (avail * 0.78 - 26.0).max(60.0);
+    let (text_color, time_color) = if m.from_me {
+        (theme::BUBBLE_ME_TEXT, egui::Color32::from_gray(110))
     } else {
-        Layout::top_down(Align::Min)
+        (theme::TEXT, theme::MUTED)
+    };
+    let text = ui
+        .painter()
+        .layout(m.text.clone(), FontId::proportional(17.0), text_color, max_text_w);
+    let time = ui.painter().layout_no_wrap(
+        data::time_ago(m.ts),
+        FontId::proportional(11.0),
+        time_color,
+    );
+    let inner_w = text.size().x.max(time.size().x);
+    let w = inner_w + 26.0;
+    let h = text.size().y + time.size().y + 8.0 + 14.0;
+
+    let (row, _) = ui.allocate_exact_size(vec2(avail, h), Sense::hover());
+    let rect = if m.from_me {
+        egui::Rect::from_min_size(egui::pos2(row.right() - w, row.top()), vec2(w, h))
+    } else {
+        egui::Rect::from_min_size(row.min, vec2(w, h))
     };
     let radius = if m.from_me {
         CornerRadius { nw: 18, ne: 18, sw: 18, se: 4 }
     } else {
         CornerRadius { nw: 18, ne: 18, sw: 4, se: 18 }
     };
-    ui.with_layout(layout, |ui| {
-        Frame::new()
-            .fill(if m.from_me { theme::BUBBLE_ME } else { theme::SURFACE_HI })
-            .corner_radius(radius)
-            .inner_margin(Margin::symmetric(13, 8))
-            .show(ui, |ui| {
-                ui.set_max_width(max_w);
-                ui.add(egui::Label::new(RichText::new(&m.text).size(17.0)).wrap());
-                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                    ui.label(
-                        RichText::new(data::time_ago(m.ts))
-                            .size(11.0)
-                            .color(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 150)),
-                    );
-                });
-            });
-    });
+    let fill = if m.from_me { theme::BUBBLE_ME } else { theme::BUBBLE_THEM };
+    ui.painter().rect_filled(rect, radius, fill);
+    ui.painter()
+        .galley(rect.min + vec2(13.0, 7.0), text.clone(), text_color);
+    ui.painter().galley(
+        egui::pos2(rect.right() - 13.0 - time.size().x, rect.bottom() - 7.0 - time.size().y),
+        time,
+        time_color,
+    );
     ui.add_space(4.0);
 }

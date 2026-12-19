@@ -124,7 +124,7 @@ impl CallMeApp {
         }
         let mut yes = false;
         let mut no = false;
-        Modal::new(egui::Id::unique("confirm_reset")).show(ui.ctx(), |ui| {
+        Modal::new(egui::Id::NULL.with("confirm_reset")).show(ui.ctx(), |ui| {
             ui.set_width(300.0);
             ui.label(RichText::new("Apagar tudo?").size(22.0).strong());
             ui.add_space(6.0);
@@ -136,7 +136,7 @@ impl CallMeApp {
                 if theme::pill_button_colored(ui, "Cancelar", 142.0, 46.0, true, theme::SURFACE_HI, theme::TEXT).clicked() {
                     no = true;
                 }
-                if theme::pill_button_colored(ui, "Apagar", 142.0, 46.0, true, theme::DANGER, egui::Color32::WHITE).clicked() {
+                if theme::pill_button_colored(ui, "Apagar", 142.0, 46.0, true, egui::Color32::WHITE, egui::Color32::BLACK).clicked() {
                     yes = true;
                 }
             });
@@ -154,7 +154,7 @@ impl CallMeApp {
         let mut back = false;
         let mut save = false;
         Panel::top("edit_header")
-            .frame(Frame::new().fill(theme::SURFACE).inner_margin(Margin::symmetric(8, 8)))
+            .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(8, 8)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if theme::icon_button(ui, Icon::Back, 44.0, None, theme::TEXT).clicked() {
@@ -180,7 +180,7 @@ impl CallMeApp {
                         let r = theme::avatar(ui, &self.me.name, self.me.photo.as_deref(), 120.0);
                         ui.add_space(8.0);
                         if r.clicked()
-                            || theme::pill_button_colored(ui, "Alterar foto", 160.0, 42.0, true, theme::SURFACE_HI, theme::ACCENT).clicked()
+                            || theme::pill_button_colored(ui, "Alterar foto", 160.0, 42.0, true, theme::SURFACE_HI, theme::TEXT).clicked()
                         {
                             pick = true;
                         }

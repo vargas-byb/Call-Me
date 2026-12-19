@@ -85,7 +85,7 @@ impl CallMeApp {
         let mut back = false;
         let mut delete = false;
         Panel::top("note_header")
-            .frame(Frame::new().fill(theme::SURFACE).inner_margin(Margin::symmetric(8, 8)))
+            .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(8, 8)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if theme::icon_button(ui, Icon::Back, 44.0, None, theme::TEXT).clicked() {
@@ -103,7 +103,7 @@ impl CallMeApp {
                     });
                     if is_owner {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if theme::icon_button(ui, Icon::Trash, 44.0, None, theme::DANGER).clicked() {
+                            if theme::icon_button(ui, Icon::Trash, 44.0, None, theme::TEXT).clicked() {
                                 delete = true;
                             }
                         });
@@ -215,6 +215,15 @@ impl CallMeApp {
             self.notes.open = None;
             self.mark_dirty();
         } else if back {
+            // Anotação criada e deixada em branco não fica guardada.
+            let blank = {
+                let n = &self.store.notes[idx];
+                n.title.trim().is_empty() && n.body.trim().is_empty() && n.editors.is_empty()
+            };
+            if blank && is_owner {
+                self.store.notes.remove(idx);
+                self.mark_dirty();
+            }
             self.notes.open = None;
         }
     }

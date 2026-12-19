@@ -5,17 +5,21 @@ use eframe::egui::{
     Rect, Response, RichText, Sense, Stroke, StrokeKind, TextFormat, TextStyle, Ui, pos2, vec2,
 };
 
+// Paleta estritamente preto e branco (tons de cinza no meio).
 pub const BG: Color32 = Color32::BLACK;
-pub const SURFACE: Color32 = Color32::from_rgb(20, 21, 24);
-pub const SURFACE_HI: Color32 = Color32::from_rgb(36, 38, 44);
-pub const BORDER: Color32 = Color32::from_rgb(62, 65, 74);
-pub const ACCENT: Color32 = Color32::from_rgb(37, 211, 102);
-pub const ACCENT_DIM: Color32 = Color32::from_rgb(20, 120, 62);
-pub const ON_ACCENT: Color32 = Color32::from_rgb(4, 24, 11);
-pub const TEXT: Color32 = Color32::from_rgb(237, 238, 242);
-pub const MUTED: Color32 = Color32::from_rgb(145, 149, 160);
-pub const DANGER: Color32 = Color32::from_rgb(244, 95, 95);
-pub const BUBBLE_ME: Color32 = Color32::from_rgb(8, 92, 54);
+pub const SURFACE: Color32 = Color32::from_rgb(16, 16, 16);
+pub const SURFACE_HI: Color32 = Color32::from_rgb(32, 32, 32);
+pub const BORDER: Color32 = Color32::from_rgb(64, 64, 64);
+pub const DIVIDER: Color32 = Color32::from_rgb(28, 28, 28);
+pub const ACCENT: Color32 = Color32::WHITE;
+pub const ACCENT_DIM: Color32 = Color32::from_rgb(90, 90, 90);
+pub const ON_ACCENT: Color32 = Color32::BLACK;
+pub const TEXT: Color32 = Color32::from_rgb(244, 244, 244);
+pub const MUTED: Color32 = Color32::from_rgb(150, 150, 150);
+pub const DANGER: Color32 = Color32::from_rgb(235, 235, 235);
+pub const BUBBLE_ME: Color32 = Color32::WHITE;
+pub const BUBBLE_ME_TEXT: Color32 = Color32::BLACK;
+pub const BUBBLE_THEM: Color32 = Color32::from_rgb(34, 34, 34);
 
 pub fn apply(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
@@ -24,6 +28,7 @@ pub fn apply(ctx: &egui::Context) {
     v.extreme_bg_color = SURFACE_HI;
     v.faint_bg_color = SURFACE;
     v.window_corner_radius = CornerRadius::same(22);
+    v.window_stroke = Stroke::new(1.0, BORDER);
     v.selection.bg_fill = ACCENT_DIM;
     v.selection.stroke = Stroke::new(1.0, TEXT);
     v.widgets.noninteractive.fg_stroke.color = TEXT;
@@ -69,7 +74,7 @@ pub fn pill_input(
     height: f32,
     limit: usize,
 ) -> Response {
-    let eid = Id::unique(id);
+    let eid = Id::NULL.with(id);
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let focused = ui.memory(|m| m.has_focus(eid));
     ui.painter().rect(
@@ -102,7 +107,7 @@ pub fn area_input(ui: &mut Ui, id: &str, text: &mut String, hint: &str, rows: us
         .show(ui, |ui| {
             ui.add(
                 egui::TextEdit::multiline(text)
-                    .id(Id::unique(id))
+                    .id(Id::NULL.with(id))
                     .hint_text(RichText::new(hint).color(MUTED))
                     .frame(egui::Frame::NONE)
                     .desired_rows(rows)
@@ -151,7 +156,7 @@ pub fn pill_button_colored(
 pub fn pill_button_outline(ui: &mut Ui, label: &str, width: f32, height: f32, selected: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let (fill, stroke, fg) = if selected {
-        (ACCENT.gamma_multiply(0.2), Stroke::new(1.5, ACCENT), ACCENT)
+        (Color32::WHITE, Stroke::new(1.0, Color32::WHITE), Color32::BLACK)
     } else {
         (SURFACE_HI, Stroke::new(1.0, BORDER), TEXT)
     };
@@ -357,14 +362,25 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, diameter: f32, fill: Option<Color32>
 
 /// Botão flutuante "+" no canto inferior direito da área de conteúdo.
 pub fn fab(ui: &mut Ui, id: &str, area: Rect) -> bool {
-    let d = 58.0;
+    let d = 60.0;
     let pos = area.right_bottom() - vec2(d + 18.0, d + 18.0);
     let mut clicked = false;
-    egui::Area::new(Id::unique(id))
+    egui::Area::new(Id::NULL.with(id))
         .fixed_pos(pos)
         .order(egui::Order::Foreground)
         .show(ui.ctx(), |ui| {
-            clicked = icon_button(ui, Icon::Plus, d, Some(ACCENT), ON_ACCENT).clicked();
+            let (rect, resp) = ui.allocate_exact_size(vec2(d, d), Sense::click());
+            let fill = if resp.is_pointer_button_down_on() { Color32::from_gray(200) } else { Color32::WHITE };
+            ui.painter().rect(
+                rect.translate(vec2(0.0, 2.0)),
+                CornerRadius::same(18),
+                Color32::from_black_alpha(0),
+                Stroke::new(1.0, Color32::from_gray(60)),
+                StrokeKind::Outside,
+            );
+            ui.painter().rect_filled(rect, CornerRadius::same(18), fill);
+            paint_icon(ui, Icon::Plus, rect.center(), d * 0.38, Color32::BLACK);
+            clicked = resp.clicked();
         });
     clicked
 }
@@ -373,14 +389,14 @@ pub fn fab(ui: &mut Ui, id: &str, area: Rect) -> bool {
 
 fn avatar_color(name: &str) -> Color32 {
     const PALETTE: [Color32; 8] = [
-        Color32::from_rgb(0, 150, 136),
-        Color32::from_rgb(94, 129, 244),
-        Color32::from_rgb(171, 71, 188),
-        Color32::from_rgb(239, 108, 0),
-        Color32::from_rgb(0, 137, 214),
-        Color32::from_rgb(216, 67, 21),
-        Color32::from_rgb(67, 160, 71),
-        Color32::from_rgb(194, 24, 91),
+        Color32::from_gray(58),
+        Color32::from_gray(72),
+        Color32::from_gray(86),
+        Color32::from_gray(100),
+        Color32::from_gray(64),
+        Color32::from_gray(78),
+        Color32::from_gray(92),
+        Color32::from_gray(52),
     ];
     let h = name
         .bytes()

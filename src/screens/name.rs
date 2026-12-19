@@ -1,4 +1,4 @@
-//! Primeira tela: fundo preto, "Qual o seu nome?", barra arredondada e botão "Enviar".
+//! Primeira tela: logo, "Qual o seu nome?", barra arredondada e botão "Continuar".
 
 use eframe::egui::{self, Frame, Key, RichText, Ui};
 
@@ -13,22 +13,29 @@ impl CallMeApp {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(theme::BG))
             .show(ui, |ui| {
-                let bar_w = (ui.available_width() - 48.0).clamp(220.0, 420.0);
+                let bar_w = (ui.available_width() - 56.0).clamp(220.0, 420.0);
                 let bar_h = 56.0;
-                let btn_w = bar_w * 0.7; // um pouco menor que a barra, mas largo
-                let btn_h = 50.0;
+                let btn_h = 52.0;
 
-                let content_h = 36.0 + 18.0 + bar_h + 22.0 + btn_h + 40.0;
-                ui.add_space(((ui.available_height() - content_h) / 2.0).max(16.0));
+                let content_h = 84.0 + 28.0 + 38.0 + 10.0 + 22.0 + 24.0 + bar_h + 18.0 + btn_h + 40.0;
+                ui.add_space(((ui.available_height() - content_h) / 2.0 - 30.0).max(16.0));
 
                 ui.vertical_centered(|ui| {
+                    // Logo: círculo branco com balão de conversa.
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(84.0, 84.0), egui::Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 42.0, theme::ACCENT);
+                    theme::paint_icon(ui, theme::Icon::Chat, rect.center(), 44.0, theme::ON_ACCENT);
+                    ui.add_space(28.0);
+
                     ui.label(
-                        RichText::new("Qual o seu nome?")
-                            .size(30.0)
+                        RichText::new("Bem-vindo ao Call-Me")
+                            .size(28.0)
                             .strong()
                             .color(theme::TEXT),
                     );
-                    ui.add_space(18.0);
+                    ui.add_space(10.0);
+                    ui.label(RichText::new("Qual o seu nome?").size(18.0).color(theme::MUTED));
+                    ui.add_space(24.0);
 
                     let input = theme::pill_input(
                         ui,
@@ -39,20 +46,25 @@ impl CallMeApp {
                         bar_h,
                         30,
                     );
+                    if !self.name_focused {
+                        input.request_focus();
+                        self.name_focused = true;
+                    }
                     if input.changed() {
                         self.name_error = false;
                     }
                     let enter = input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
 
-                    ui.add_space(22.0);
-                    let clicked = theme::pill_button(ui, "Enviar", btn_w, btn_h, true).clicked();
+                    ui.add_space(18.0);
+                    let has_text = !self.name_input.trim().is_empty();
+                    let clicked = theme::pill_button(ui, "Continuar", bar_w, btn_h, has_text).clicked();
 
                     if self.name_error {
                         ui.add_space(12.0);
-                        ui.label(RichText::new("Digite seu nome para continuar.").color(theme::DANGER));
+                        ui.label(RichText::new("Digite seu nome para continuar.").color(theme::MUTED));
                     }
 
-                    if clicked || enter {
+                    if clicked || (enter && has_text) {
                         let name = self.name_input.trim().to_string();
                         if name.is_empty() {
                             self.name_error = true;

@@ -93,7 +93,7 @@ impl CallMeApp {
         let mut publish = false;
 
         Panel::top("compose_header")
-            .frame(Frame::new().fill(theme::SURFACE).inner_margin(Margin::symmetric(8, 8)))
+            .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(8, 8)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if theme::icon_button(ui, Icon::Close, 44.0, None, theme::TEXT).clicked() {
@@ -140,7 +140,7 @@ impl CallMeApp {
                         ui.add_space(10.0);
                         media_view(ui, m, w, false);
                         ui.add_space(6.0);
-                        if theme::pill_button_colored(ui, "Remover anexo", w, 42.0, true, theme::SURFACE_HI, theme::DANGER).clicked() {
+                        if theme::pill_button_colored(ui, "Remover anexo", w, 42.0, true, theme::SURFACE_HI, theme::TEXT).clicked() {
                             remove = true;
                         }
                     }
