@@ -2,6 +2,8 @@ plugins {
     id 'com.android.application'
 }
 
+def runNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+
 android {
     namespace 'com.callme.app'
     compileSdk 36
@@ -11,8 +13,8 @@ android {
         minSdk 28
         // 34 mantém a janela "normal" (sem desenhar atrás das barras do sistema).
         targetSdk 34
-        versionCode (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
-        versionName "0.1.${versionCode}"
+        versionCode runNumber
+        versionName "0.1.${runNumber}"
     }
 
     signingConfigs {
