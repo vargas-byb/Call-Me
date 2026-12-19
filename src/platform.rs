@@ -27,20 +27,45 @@ pub fn set_context(ctx: egui::Context) {
 }
 
 static KEYBOARD_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LAST_FOCUS: Mutex<Option<egui::Id>> = Mutex::new(None);
 
-/// Abre/fecha o teclado virtual do Android quando um campo de texto ganha/perde o foco.
-/// (No GameActivity o teclado não abre sozinho de forma confiável.)
-pub fn sync_keyboard(want: bool) {
+/// O que a pessoa digitou no teclado virtual desde o último quadro.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub enum ImeEvent {
+    Text(String),
+    Backspace,
+    Enter,
+}
+
+/// Abre/fecha o teclado virtual do Android conforme há um campo de texto em foco,
+/// e recomeça a leitura do texto quando o foco muda de campo.
+pub fn sync_keyboard(want: bool, focus: Option<egui::Id>) {
     use std::sync::atomic::Ordering;
-    if KEYBOARD_SHOWN.swap(want, Ordering::Relaxed) != want {
+    let changed_focus = match LAST_FOCUS.lock() {
+        Ok(mut g) => {
+            let changed = want && *g != focus;
+            *g = if want { focus } else { None };
+            changed
+        }
+        Err(_) => false,
+    };
+    let was = KEYBOARD_SHOWN.swap(want, Ordering::Relaxed);
+    if was != want || changed_focus {
         set_keyboard(want);
     }
+}
+
+/// O `winit` 0.30 ignora o texto que vem do teclado virtual do Android; por isso o
+/// texto é lido aqui, direto do Android, e entregue ao egui como eventos.
+pub fn poll_ime() -> Vec<ImeEvent> {
+    poll_ime_impl()
 }
 
 #[cfg(target_os = "android")]
 fn set_keyboard(show: bool) {
     if let Some(app) = android::app() {
         if show {
+            android::reset_ime(app);
             app.show_soft_input(true);
         } else {
             app.hide_soft_input(true);
@@ -48,8 +73,24 @@ fn set_keyboard(show: bool) {
     }
 }
 
+#[cfg(target_os = "android")]
+fn poll_ime_impl() -> Vec<ImeEvent> {
+    if !KEYBOARD_SHOWN.load(std::sync::atomic::Ordering::Relaxed) {
+        return Vec::new();
+    }
+    match android::app() {
+        Some(app) => android::read_ime(app),
+        None => Vec::new(),
+    }
+}
+
 #[cfg(not(target_os = "android"))]
 fn set_keyboard(_show: bool) {}
+
+#[cfg(not(target_os = "android"))]
+fn poll_ime_impl() -> Vec<ImeEvent> {
+    Vec::new()
+}
 
 pub fn take_picked() -> Option<Picked> {
     PICKED.lock().ok().and_then(|mut g| g.take())
@@ -85,6 +126,70 @@ mod android {
 
     pub fn app() -> Option<&'static AndroidApp> {
         APP.get()
+    }
+
+    static LAST_TEXT: Mutex<String> = Mutex::new(String::new());
+
+    /// Zera o texto guardado pelo teclado e configura o tipo de campo.
+    pub fn reset_ime(app: &AndroidApp) {
+        use winit::platform::android::activity::input::{
+            ImeOptions, InputType, TextInputAction, TextInputState, TextSpan,
+        };
+        app.set_ime_editor_info(
+            InputType::TYPE_CLASS_TEXT
+                | InputType::TYPE_TEXT_FLAG_CAP_SENTENCES
+                | InputType::TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+            TextInputAction::Unspecified,
+            ImeOptions::empty(),
+        );
+        app.set_text_input_state(TextInputState {
+            text: String::new(),
+            selection: TextSpan { start: 0, end: 0 },
+            compose_region: None,
+        });
+        if let Ok(mut g) = LAST_TEXT.lock() {
+            g.clear();
+        }
+    }
+
+    /// Compara o texto atual do teclado com o do quadro anterior.
+    pub fn read_ime(app: &AndroidApp) -> Vec<ImeEvent> {
+        let state = app.text_input_state();
+        let Ok(mut last) = LAST_TEXT.lock() else {
+            return Vec::new();
+        };
+        if state.text == *last {
+            return Vec::new();
+        }
+        let old: Vec<char> = last.chars().collect();
+        let new: Vec<char> = state.text.chars().collect();
+        let common = old.iter().zip(new.iter()).take_while(|(a, b)| a == b).count();
+        let mut out = Vec::new();
+        for _ in common..old.len() {
+            out.push(ImeEvent::Backspace);
+        }
+        let mut added = String::new();
+        let mut saw_enter = false;
+        for c in &new[common..] {
+            if *c == '\n' {
+                if !added.is_empty() {
+                    out.push(ImeEvent::Text(std::mem::take(&mut added)));
+                }
+                out.push(ImeEvent::Enter);
+                saw_enter = true;
+            } else {
+                added.push(*c);
+            }
+        }
+        if !added.is_empty() {
+            out.push(ImeEvent::Text(added));
+        }
+        *last = state.text;
+        drop(last);
+        if saw_enter {
+            reset_ime(app);
+        }
+        out
     }
 
     fn with_activity<R>(

@@ -260,6 +260,17 @@ impl CallMeApp {
 }
 
 impl eframe::App for CallMeApp {
+    /// Entrega ao egui o que foi digitado no teclado virtual do Android.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        for ev in platform::poll_ime() {
+            match ev {
+                platform::ImeEvent::Text(t) => raw_input.events.push(egui::Event::Text(t)),
+                platform::ImeEvent::Backspace => push_key(raw_input, egui::Key::Backspace),
+                platform::ImeEvent::Enter => push_key(raw_input, egui::Key::Enter),
+            }
+        }
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if let Some(p) = platform::take_picked() {
             self.on_picked(p);
@@ -292,12 +303,25 @@ impl eframe::App for CallMeApp {
             self.ui_home(ui);
         }
         // Mostra/esconde o teclado do Android conforme há um campo de texto em foco.
-        platform::sync_keyboard(ui.ctx().egui_wants_keyboard_input());
+        let focus = ui.ctx().memory(|m| m.focused());
+        platform::sync_keyboard(ui.ctx().egui_wants_keyboard_input(), focus);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         if self.dirty {
             self.save_now();
         }
+    }
+}
+
+fn push_key(raw_input: &mut egui::RawInput, key: egui::Key) {
+    for pressed in [true, false] {
+        raw_input.events.push(egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
     }
 }
