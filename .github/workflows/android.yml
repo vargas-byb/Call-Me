@@ -96,7 +96,14 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Montar o APK
-        run: gradle -p android assembleRelease --no-daemon --stacktrace
+        run: |
+          # O Maven Central às vezes responde 429 (muitas requisições); tenta de novo.
+          for i in 1 2 3; do
+            gradle -p android assembleRelease --no-daemon --stacktrace && exit 0
+            echo "::warning::Tentativa $i falhou; aguardando para repetir"
+            sleep 40
+          done
+          exit 1
 
       - name: Renomear APK
         run: cp android/app/build/outputs/apk/release/app-release.apk Call-Me.apk
