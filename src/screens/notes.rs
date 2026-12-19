@@ -1,0 +1,252 @@
+//! Aba "Anotações": bloco de notas visível para todos; só o dono (e editores
+//! adicionados por ele) pode alterar.
+
+use eframe::egui::{
+    self, vec2, Align, CornerRadius, FontId, Frame, Layout, Margin, Panel, RichText, ScrollArea,
+    Sense, Stroke, StrokeKind, Ui,
+};
+
+use crate::{
+    app::CallMeApp,
+    data::{self, Note},
+    theme::{self, Icon},
+};
+
+impl CallMeApp {
+    pub fn ui_notes(&mut self, ui: &mut Ui) {
+        if let Some(id) = self.notes.open {
+            if self.store.notes.iter().any(|n| n.id == id) {
+                self.ui_note_editor(ui, id);
+                return;
+            }
+            self.notes.open = None;
+        }
+
+        self.header(ui, "Anotações");
+        let mut open = None;
+        let area = egui::CentralPanel::default()
+            .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(14, 0)))
+            .show(ui, |ui| {
+                if self.store.notes.is_empty() {
+                    ui.add_space((ui.available_height() * 0.25).max(20.0));
+                    ui.vertical_centered(|ui| {
+                        theme::big_icon(ui, Icon::Note, 64.0, theme::MUTED);
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("Nenhuma anotação").size(20.0).strong());
+                        ui.label(theme::muted("Toque no + para criar a primeira."));
+                    });
+                } else {
+                    ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                        let me = self.store.me().to_string();
+                        for n in self.store.notes.iter().rev() {
+                            if note_card(ui, n, &me).clicked() {
+                                open = Some(n.id);
+                            }
+                            ui.add_space(8.0);
+                        }
+                        ui.add_space(90.0);
+                    });
+                }
+                ui.max_rect()
+            })
+            .inner;
+
+        if theme::fab(ui, "fab_notes", area) {
+            let id = self.store.new_id();
+            self.store.notes.push(Note {
+                id,
+                owner: self.store.me().to_string(),
+                title: String::new(),
+                body: String::new(),
+                editors: Vec::new(),
+                ts: data::now(),
+            });
+            self.notes.editor_input.clear();
+            open = Some(id);
+            self.mark_dirty();
+        }
+        if let Some(id) = open {
+            self.notes.open = Some(id);
+            self.notes.editor_input.clear();
+        }
+    }
+
+    fn ui_note_editor(&mut self, ui: &mut Ui, id: u64) {
+        let Some(idx) = self.store.notes.iter().position(|n| n.id == id) else {
+            self.notes.open = None;
+            return;
+        };
+        let me = self.store.me().to_string();
+        let original = self.store.notes[idx].clone();
+        let mut note = original.clone();
+        let can_edit = note.can_edit(&me);
+        let is_owner = data::same_name(&note.owner, &me);
+
+        let mut back = false;
+        let mut delete = false;
+        Panel::top("note_header")
+            .frame(Frame::new().fill(theme::SURFACE).inner_margin(Margin::symmetric(8, 8)))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if theme::icon_button(ui, Icon::Back, 44.0, None, theme::TEXT).clicked() {
+                        back = true;
+                    }
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        ui.label(RichText::new("Anotação").size(18.0).strong());
+                        let sub = if can_edit {
+                            format!("por {} · você pode editar", note.owner)
+                        } else {
+                            format!("por {} · somente leitura", note.owner)
+                        };
+                        ui.label(RichText::new(sub).size(13.0).color(theme::MUTED));
+                    });
+                    if is_owner {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if theme::icon_button(ui, Icon::Trash, 44.0, None, theme::DANGER).clicked() {
+                                delete = true;
+                            }
+                        });
+                    }
+                });
+            });
+
+        let mut add_editor = false;
+        let mut remove_editor: Option<usize> = None;
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(18, 12)))
+            .show(ui, |ui| {
+                ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    if can_edit {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut note.title)
+                                .hint_text(RichText::new("Título").color(theme::MUTED))
+                                .font(FontId::proportional(26.0))
+                                .frame(egui::Frame::NONE)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::TextEdit::multiline(&mut note.body)
+                                .hint_text(RichText::new("Escreva sua anotação…").color(theme::MUTED))
+                                .frame(egui::Frame::NONE)
+                                .desired_rows(12)
+                                .desired_width(f32::INFINITY),
+                        );
+                    } else {
+                        let title = if note.title.trim().is_empty() { "Sem título" } else { note.title.as_str() };
+                        ui.add(egui::Label::new(RichText::new(title).size(26.0).strong()).wrap());
+                        ui.add_space(8.0);
+                        ui.add(egui::Label::new(RichText::new(&note.body).size(17.0)).wrap());
+                        ui.add_space(12.0);
+                        ui.label(theme::muted(
+                            "Todos podem ler, mas só quem criou (ou foi adicionado como editor) pode alterar.",
+                        ));
+                    }
+
+                    ui.add_space(24.0);
+                    ui.separator();
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Editores").strong().size(18.0));
+                    if note.editors.is_empty() {
+                        ui.label(theme::muted(format!("Só {} pode editar.", note.owner)));
+                    }
+                    for (i, e) in note.editors.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            theme::avatar(ui, e, None, 32.0);
+                            ui.label(RichText::new(e).size(17.0));
+                            if is_owner {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if theme::icon_button(ui, Icon::Close, 36.0, None, theme::MUTED).clicked() {
+                                        remove_editor = Some(i);
+                                    }
+                                });
+                            }
+                        });
+                    }
+                    if is_owner {
+                        ui.add_space(6.0);
+                        let w = ui.available_width();
+                        ui.horizontal(|ui| {
+                            let r = theme::pill_input(
+                                ui,
+                                "editor_name",
+                                &mut self.notes.editor_input,
+                                "Nome da pessoa",
+                                w - 100.0 - ui.spacing().item_spacing.x,
+                                46.0,
+                                30,
+                            );
+                            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            let can = !self.notes.editor_input.trim().is_empty();
+                            if theme::pill_button(ui, "Adicionar", 100.0, 46.0, can).clicked() || (enter && can) {
+                                add_editor = true;
+                            }
+                        });
+                    }
+                    ui.add_space(30.0);
+                });
+            });
+
+        if can_edit && note != original {
+            note.ts = data::now();
+        }
+        if add_editor {
+            let n = self.notes.editor_input.trim().to_string();
+            if !n.is_empty()
+                && !data::same_name(&n, &note.owner)
+                && !note.editors.iter().any(|e| data::same_name(e, &n))
+            {
+                note.editors.push(n);
+            }
+            self.notes.editor_input.clear();
+        }
+        if let Some(i) = remove_editor {
+            note.editors.remove(i);
+        }
+        // Quem não pode editar nunca altera a nota (mesmo que a interface mude).
+        if can_edit && note != original {
+            self.store.notes[idx] = note;
+            self.mark_dirty();
+        }
+
+        if delete {
+            self.store.notes.remove(idx);
+            self.notes.open = None;
+            self.mark_dirty();
+        } else if back {
+            self.notes.open = None;
+        }
+    }
+}
+
+fn note_card(ui: &mut Ui, n: &Note, me: &str) -> egui::Response {
+    let w = ui.available_width();
+    let h = 112.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+    let fill = if resp.is_pointer_button_down_on() { theme::SURFACE_HI } else { theme::SURFACE };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(18),
+        fill,
+        Stroke::new(1.0, theme::SURFACE_HI),
+        StrokeKind::Inside,
+    );
+    let x = rect.left() + 16.0;
+    let inner_w = w - 32.0;
+    let title = if n.title.trim().is_empty() { "Sem título" } else { n.title.trim() };
+    theme::paint_text_clipped(ui, egui::pos2(x, rect.top() + 12.0), title, FontId::proportional(19.0), theme::TEXT, inner_w);
+    let body = if n.body.trim().is_empty() { "Sem texto" } else { n.body.trim() };
+    theme::paint_text_clipped(ui, egui::pos2(x, rect.top() + 43.0), body, FontId::proportional(15.0), theme::MUTED, inner_w);
+    let badge = if n.can_edit(me) { "pode editar" } else { "somente leitura" };
+    let foot = format!("por {} · {} · {}", n.owner, data::time_ago(n.ts), badge);
+    theme::paint_text_clipped(
+        ui,
+        egui::pos2(x, rect.bottom() - 30.0),
+        &foot,
+        FontId::proportional(13.0),
+        if n.can_edit(me) { theme::ACCENT } else { theme::MUTED },
+        inner_w,
+    );
+    resp
+}

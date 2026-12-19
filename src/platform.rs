@@ -1,0 +1,145 @@
+//! Ponte com o sistema: seletor de fotos/vídeos e abertura de mídia.
+//!
+//! No Android isso chama a `MainActivity` (Java) via JNI. No desktop (usado só
+//! para desenvolvimento) o seletor não existe.
+
+use std::sync::{Mutex, OnceLock};
+
+use eframe::egui;
+
+/// Resultado devolvido pela `MainActivity` depois que a pessoa escolhe um arquivo.
+pub struct Picked {
+    pub path: String,
+    pub is_video: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum PickMode {
+    Image = 0,
+    Video = 1,
+}
+
+static PICKED: Mutex<Option<Picked>> = Mutex::new(None);
+static CTX: OnceLock<egui::Context> = OnceLock::new();
+
+pub fn set_context(ctx: egui::Context) {
+    let _ = CTX.set(ctx);
+}
+
+pub fn take_picked() -> Option<Picked> {
+    PICKED.lock().ok().and_then(|mut g| g.take())
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn deliver(p: Picked) {
+    if let Ok(mut g) = PICKED.lock() {
+        *g = Some(p);
+    }
+    if let Some(ctx) = CTX.get() {
+        ctx.request_repaint();
+    }
+}
+
+// ---------------------------------------------------------------- Android --
+
+#[cfg(target_os = "android")]
+mod android {
+    use super::*;
+    use jni::{
+        objects::{JObject, JString, JValue},
+        sys::{jboolean, jobject},
+        JNIEnv, JavaVM,
+    };
+    use winit::platform::android::activity::AndroidApp;
+
+    static APP: OnceLock<AndroidApp> = OnceLock::new();
+
+    pub fn set_app(app: AndroidApp) {
+        let _ = APP.set(app);
+    }
+
+    fn with_activity<R>(
+        f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<R>,
+    ) -> Result<R, String> {
+        let app = APP.get().ok_or("aplicativo Android ainda não iniciou")?;
+        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) }
+            .map_err(|e| e.to_string())?;
+        let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+        let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as jobject) };
+        let res = f(&mut env, &activity);
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_describe();
+            let _ = env.exception_clear();
+            return Err("erro ao chamar o Android".into());
+        }
+        res.map_err(|e| e.to_string())
+    }
+
+    pub fn request_pick(mode: PickMode, square: bool) -> Result<(), String> {
+        with_activity(|env, activity| {
+            env.call_method(
+                activity,
+                "pickMedia",
+                "(IZ)V",
+                &[JValue::Int(mode as i32), JValue::Bool(square as jboolean)],
+            )
+            .map(|_| ())
+        })
+    }
+
+    pub fn open_media(path: &str, is_video: bool) -> Result<(), String> {
+        with_activity(|env, activity| {
+            let p = env.new_string(path)?;
+            let mime = env.new_string(if is_video { "video/*" } else { "image/*" })?;
+            env.call_method(
+                activity,
+                "openMedia",
+                "(Ljava/lang/String;Ljava/lang/String;)V",
+                &[JValue::Object(&p), JValue::Object(&mime)],
+            )
+            .map(|_| ())
+        })
+    }
+
+    /// Chamado pela `MainActivity` (Java) quando a mídia escolhida já foi copiada
+    /// para a pasta do app.
+    #[no_mangle]
+    pub extern "system" fn Java_com_callme_app_MainActivity_nativeOnMediaPicked(
+        mut env: JNIEnv,
+        _this: JObject,
+        path: JString,
+        is_video: jboolean,
+    ) {
+        if let Ok(path) = env.get_string(&path) {
+            deliver(Picked {
+                path: path.into(),
+                is_video: is_video != 0,
+            });
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub use android::set_app;
+
+#[cfg(target_os = "android")]
+pub fn request_pick(mode: PickMode, square: bool) -> Result<(), String> {
+    android::request_pick(mode, square)
+}
+
+#[cfg(target_os = "android")]
+pub fn open_media(path: &str, is_video: bool) -> Result<(), String> {
+    android::open_media(path, is_video)
+}
+
+// ---------------------------------------------------------------- Desktop --
+
+#[cfg(not(target_os = "android"))]
+pub fn request_pick(_mode: PickMode, _square: bool) -> Result<(), String> {
+    Err("O seletor de fotos e vídeos só funciona no Android.".into())
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn open_media(_path: &str, _is_video: bool) -> Result<(), String> {
+    Err("Abrir mídia só funciona no Android.".into())
+}
