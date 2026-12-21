@@ -2,6 +2,7 @@
 
 mod app;
 mod data;
+mod net;
 mod platform;
 mod screens;
 mod theme;
@@ -17,7 +18,7 @@ pub fn run(options: eframe::NativeOptions, data_dir: PathBuf) -> eframe::Result 
             egui_extras::install_image_loaders(&cc.egui_ctx);
             platform::set_context(cc.egui_ctx.clone());
             theme::apply(&cc.egui_ctx);
-            Ok(Box::new(app::CallMeApp::new(data_dir)))
+            Ok(Box::new(app::CallMeApp::new(data_dir, cc.egui_ctx.clone())))
         }),
     )
 }

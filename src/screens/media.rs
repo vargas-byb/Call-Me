@@ -7,7 +7,8 @@ use eframe::egui::{
 
 use crate::{
     app::{CallMeApp, PickFor},
-    data::{self, MediaKind, MediaRef, Post},
+    data::{self, Post},
+    net::{Job, Reply},
     platform::{self, PickMode},
     theme::{self, Icon},
 };
@@ -15,7 +16,7 @@ use crate::{
 enum PostAction {
     Like(usize),
     Delete(usize),
-    Open(String, bool),
+    Open(String),
 }
 
 impl CallMeApp {
@@ -40,10 +41,20 @@ impl CallMeApp {
                     });
                 } else {
                     ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                        let me = self.store.me().to_string();
-                        let my_photo = self.store.profile.as_ref().and_then(|p| p.photo.clone());
-                        for (i, post) in self.store.posts.iter().enumerate().rev() {
-                            if let Some(a) = post_card(ui, i, post, &me, my_photo.as_deref()) {
+                        if let Some(e) = &self.media.status {
+                            ui.label(RichText::new(e).color(theme::DANGER));
+                        }
+                        let me = self.store.me().username;
+                        for i in 0..self.store.posts.len() {
+                            let post = self.store.posts[i].clone();
+                            let avatar = post.author_photo.as_deref().and_then(|id| self.media_file(id, false));
+                            // Fotos baixam sozinhas; vídeos, só quando tocados.
+                            let image = match &post.media {
+                                Some(id) if !post.video => self.media_file(id, false),
+                                _ => None,
+                            };
+                            let loading = post.media.as_deref().is_some_and(|id| self.is_downloading(id));
+                            if let Some(a) = post_card(ui, i, &post, &me, avatar.as_deref(), image.as_deref(), loading) {
                                 action = Some(a);
                             }
                         }
@@ -64,21 +75,31 @@ impl CallMeApp {
 
         match action {
             Some(PostAction::Like(i)) => {
-                let p = &mut self.store.posts[i];
-                p.liked = !p.liked;
-                p.likes = if p.liked { p.likes + 1 } else { p.likes.saturating_sub(1) };
-                self.mark_dirty();
+                if !self.is_busy(Job::Publish) {
+                    let p = &mut self.store.posts[i];
+                    p.liked = !p.liked;
+                    p.likes = if p.liked { p.likes + 1 } else { p.likes.saturating_sub(1) };
+                    let (id, liked) = (p.id, p.liked);
+                    self.request(Job::Publish, move |api| {
+                        api.post::<serde_json::Value>(&format!("/posts/{id}/like"), serde_json::json!({ "liked": liked }))
+                            .map(|_| Reply::Changed)
+                    });
+                }
             }
             Some(PostAction::Delete(i)) => {
-                let p = self.store.posts.remove(i);
-                if let Some(m) = p.media {
-                    data::remove_media_file(&m.path);
-                }
-                self.mark_dirty();
+                let id = self.store.posts[i].id;
+                self.request(Job::Publish, move |api| {
+                    api.delete::<serde_json::Value>(&format!("/posts/{id}"), serde_json::json!({}))
+                        .map(|_| Reply::Changed)
+                });
             }
-            Some(PostAction::Open(path, video)) => {
-                if let Err(e) = platform::open_media(&path, video) {
-                    self.media.status = Some(e);
+            Some(PostAction::Open(id)) => {
+                if let Some(path) = self.media_file(&id, true) {
+                    if let Err(e) = platform::open_media(&path, true) {
+                        self.media.status = Some(e);
+                    }
+                } else {
+                    self.open_when_ready = Some(id);
                 }
             }
             None => {}
@@ -86,9 +107,11 @@ impl CallMeApp {
     }
 
     fn ui_compose(&mut self, ui: &mut Ui) {
-        let can_publish = !self.media.title.trim().is_empty()
-            || !self.media.caption.trim().is_empty()
-            || self.media.attached.is_some();
+        let busy = self.is_busy(Job::Publish);
+        let can_publish = !busy
+            && (!self.media.title.trim().is_empty()
+                || !self.media.caption.trim().is_empty()
+                || self.media.attached.is_some());
         let mut cancel = false;
         let mut publish = false;
 
@@ -102,7 +125,7 @@ impl CallMeApp {
                     ui.label(RichText::new("Nova publicação").size(19.0).strong());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(6.0);
-                        if theme::pill_button(ui, "Publicar", 104.0, 40.0, can_publish).clicked() {
+                        if theme::pill_button(ui, if busy { "Enviando" } else { "Publicar" }, 104.0, 40.0, can_publish).clicked() {
                             publish = true;
                         }
                     });
@@ -136,9 +159,9 @@ impl CallMeApp {
                         ui.label(RichText::new(msg).color(theme::DANGER));
                     }
 
-                    if let Some(m) = &self.media.attached {
+                    if let Some((path, video)) = &self.media.attached {
                         ui.add_space(10.0);
-                        media_view(ui, m, w, false);
+                        media_view(ui, Some(path), *video, false, w, false);
                         ui.add_space(6.0);
                         if theme::pill_button_colored(ui, "Remover anexo", w, 42.0, true, theme::SURFACE_HI, theme::TEXT).clicked() {
                             remove = true;
@@ -155,43 +178,45 @@ impl CallMeApp {
                 self.media.status = Some(e);
             }
         }
-        if remove {
-            if let Some(old) = self.media.attached.take() {
-                data::remove_media_file(&old.path);
+        if remove && !busy {
+            if let Some((old, _)) = self.media.attached.take() {
+                data::remove_media_file(&old);
             }
         }
         if cancel {
-            if let Some(old) = self.media.attached.take() {
-                data::remove_media_file(&old.path);
-            }
-            self.media.composing = false;
+            self.go_back();
         }
         if publish && can_publish {
-            let id = self.store.new_id();
-            let post = Post {
-                id,
-                author: self.store.me().to_string(),
-                title: self.media.title.trim().to_string(),
-                caption: self.media.caption.trim().to_string(),
-                media: self.media.attached.take(),
-                likes: 0,
-                liked: false,
-                ts: data::now(),
-            };
-            self.store.posts.push(post);
-            self.media.composing = false;
-            self.mark_dirty();
+            let title = self.media.title.trim().to_string();
+            let caption = self.media.caption.trim().to_string();
+            let attached = self.media.attached.clone();
+            self.media.status = None;
+            self.request(Job::Publish, move |api| {
+                let media = match attached {
+                    Some((path, video)) => Some(api.upload(&path, video)?),
+                    None => None,
+                };
+                api.post::<serde_json::Value>(
+                    "/posts",
+                    serde_json::json!({ "title": title, "caption": caption, "media": media }),
+                )
+                .map(|_| Reply::Published)
+            });
         }
     }
 }
 
 /// Mostra a foto ou o cartão de vídeo. Devolve `true` se foi tocado.
-fn media_view(ui: &mut Ui, m: &MediaRef, width: f32, tappable: bool) -> bool {
+fn media_view(ui: &mut Ui, path: Option<&str>, video: bool, loading: bool, width: f32, tappable: bool) -> bool {
     let sense = if tappable { Sense::click() } else { Sense::hover() };
-    match m.kind {
-        MediaKind::Image => {
+    match video {
+        false => {
+            let Some(path) = path else {
+                ui.label(theme::muted("Carregando foto…"));
+                return false;
+            };
             let r = ui.add(
-                Image::new(theme::photo_uri(&m.path))
+                Image::new(theme::photo_uri(path))
                     .corner_radius(CornerRadius::same(16))
                     .max_width(width)
                     .max_height(380.0)
@@ -199,7 +224,7 @@ fn media_view(ui: &mut Ui, m: &MediaRef, width: f32, tappable: bool) -> bool {
             );
             r.clicked()
         }
-        MediaKind::Video => {
+        true => {
             let (rect, resp) = ui.allocate_exact_size(vec2(width, width * 9.0 / 16.0), sense);
             ui.painter().rect(
                 rect,
@@ -218,7 +243,7 @@ fn media_view(ui: &mut Ui, m: &MediaRef, width: f32, tappable: bool) -> bool {
             ui.painter().text(
                 rect.center() + vec2(0.0, 44.0),
                 Align2::CENTER_CENTER,
-                if tappable { "Toque para assistir" } else { "Vídeo anexado" },
+                if loading { "Baixando…" } else if tappable { "Toque para assistir" } else { "Vídeo anexado" },
                 FontId::proportional(14.0),
                 theme::MUTED,
             );
@@ -227,17 +252,26 @@ fn media_view(ui: &mut Ui, m: &MediaRef, width: f32, tappable: bool) -> bool {
     }
 }
 
-fn post_card(ui: &mut Ui, index: usize, post: &Post, me: &str, my_photo: Option<&str>) -> Option<PostAction> {
+#[allow(clippy::too_many_arguments)]
+fn post_card(
+    ui: &mut Ui,
+    index: usize,
+    post: &Post,
+    me: &str,
+    avatar: Option<&str>,
+    image: Option<&str>,
+    loading: bool,
+) -> Option<PostAction> {
     let mut action = None;
-    let mine = data::same_name(&post.author, me);
+    let mine = post.author == me;
     Frame::new().inner_margin(Margin::symmetric(14, 12)).show(ui, |ui| {
         ui.horizontal_top(|ui| {
-            theme::avatar(ui, &post.author, if mine { my_photo } else { None }, 44.0);
+            theme::avatar(ui, &post.author_name, avatar, 44.0);
             ui.vertical(|ui| {
                 let col_w = ui.available_width();
                 ui.set_width(col_w);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&post.author).strong().size(17.0));
+                    ui.label(RichText::new(&post.author_name).strong().size(17.0));
                     ui.label(theme::muted(format!("· {}", data::time_ago(post.ts))).size(14.0));
                     if mine {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -253,10 +287,10 @@ fn post_card(ui: &mut Ui, index: usize, post: &Post, me: &str, my_photo: Option<
                 if !post.caption.is_empty() {
                     ui.add(egui::Label::new(RichText::new(&post.caption).size(16.0)).wrap());
                 }
-                if let Some(m) = &post.media {
+                if let Some(id) = &post.media {
                     ui.add_space(4.0);
-                    if media_view(ui, m, col_w, true) {
-                        action = Some(PostAction::Open(m.path.clone(), m.kind == MediaKind::Video));
+                    if media_view(ui, image, post.video, loading, col_w, true) && post.video {
+                        action = Some(PostAction::Open(id.clone()));
                     }
                 }
                 ui.add_space(2.0);

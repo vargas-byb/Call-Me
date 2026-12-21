@@ -6,7 +6,7 @@ App de celular (Android) feito em **Rust** com [egui/eframe](https://github.com/
 
 ## Telas
 
-1. **Nome**: fundo preto, logo, "Qual o seu nome?", barra arredondada e botão "Continuar". O teclado abre sozinho.
+1. **Entrada**: criar conta ou entrar com usuário e senha.
 2. **Olá, {nome}** com barra inferior de cinco abas:
    - **Conversas**: lista e chat no estilo WhatsApp.
    - **Mídias**: feed no estilo Twitter, com foto ou vídeo, título e legenda.
@@ -14,9 +14,26 @@ App de celular (Android) feito em **Rust** com [egui/eframe](https://github.com/
    - **Ligações**: tela "Em breve".
    - **Você**: perfil (foto, nome, bio) e configurações.
 
-> **Estado atual:** tudo fica salvo **apenas no aparelho** (arquivo JSON). Conversar com outras pessoas,
-> ver mídias e anotações de outros usuários exige um servidor, que ainda não existe. As regras de
-> permissão das anotações já estão no código e passam a valer de verdade quando houver contas e servidor.
+> **Contas e servidor:** cada pessoa cria usuário e senha. Conversas, mídias e anotações passam pelo
+> servidor em `server/`. As mensagens **não** têm criptografia de ponta a ponta: quem administra o
+> servidor consegue lê-las. Não há notificações com o app fechado.
+
+## Publicar o servidor (Cloudflare)
+
+```
+cd server
+npm install
+npx wrangler login
+npx wrangler d1 create call-me          # copie o database_id para wrangler.toml
+npx wrangler r2 bucket create call-me-media
+npm run db:remote
+npm run deploy
+```
+
+Depois, em *Settings > Secrets and variables > Actions > Variables* do GitHub, crie `CALLME_SERVER`
+com o endereço `https://...` devolvido. Sem isso, o app pede o endereço na tela de entrada.
+
+Para testar localmente: `npm run db:local && npm run dev`, depois `npm test`.
 
 ## Baixar o APK
 

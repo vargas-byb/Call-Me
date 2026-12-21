@@ -8,6 +8,7 @@ use eframe::egui::{
 use crate::{
     app::{CallMeApp, PickFor},
     data,
+    net::{Job, Reply},
     platform::{self, PickMode},
     theme::{self, Icon},
 };
@@ -28,7 +29,8 @@ impl CallMeApp {
             .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(16, 0)))
             .show(ui, |ui| {
                 ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    let profile = self.store.profile.clone().unwrap_or_default();
+                    let profile = self.store.me();
+                    let photo = profile.photo.as_deref().and_then(|id| self.media_file(id, false));
 
                     // Cartão do perfil
                     let r = Frame::new()
@@ -38,9 +40,10 @@ impl CallMeApp {
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
-                                theme::avatar(ui, &profile.name, profile.photo.as_deref(), 72.0);
+                                theme::avatar(ui, &profile.name, photo.as_deref(), 72.0);
                                 ui.vertical(|ui| {
                                     ui.label(RichText::new(&profile.name).size(22.0).strong());
+                                    ui.label(theme::muted(format!("@{}", profile.username)));
                                     let bio = if profile.bio.trim().is_empty() {
                                         "Adicione uma bio".to_string()
                                     } else {
@@ -88,69 +91,85 @@ impl CallMeApp {
                         // apenas informativo
                     }
                     ui.add_space(6.0);
-                    if settings_row_color(
-                        ui,
-                        Icon::Logout,
-                        "Sair e apagar meus dados",
-                        "Remove tudo que está salvo neste aparelho",
-                        theme::DANGER,
-                    )
-                    .clicked()
-                    {
-                        self.me.confirm_reset = true;
+                    if settings_row(ui, Icon::Logout, "Sair da conta", "Limpa os dados deste aparelho").clicked() {
+                        self.me.confirm_logout = true;
+                    }
+                    ui.add_space(6.0);
+                    if settings_row_color(ui, Icon::Trash, "Apagar minha conta", "Remove tudo do servidor", theme::DANGER).clicked() {
+                        self.me.confirm_delete = true;
+                        self.me.password.clear();
+                        self.me.status = None;
                     }
                     ui.add_space(30.0);
                 });
             });
 
         if edit {
-            let p = self.store.profile.clone().unwrap_or_default();
+            let p = self.store.me();
             self.me.editing = true;
             self.me.name = p.name;
             self.me.bio = p.bio;
-            self.me.photo = p.photo;
             self.me.status = None;
         }
         if let Some(s) = new_scale {
             self.store.text_scale = s;
             self.mark_dirty();
         }
-        self.confirm_reset_dialog(ui);
+        self.account_dialog(ui);
     }
 
-    fn confirm_reset_dialog(&mut self, ui: &mut Ui) {
-        if !self.me.confirm_reset {
+    fn account_dialog(&mut self, ui: &mut Ui) {
+        let deleting = self.me.confirm_delete;
+        if !deleting && !self.me.confirm_logout {
             return;
         }
+        let busy = self.is_busy(Job::Account);
         let mut yes = false;
         let mut no = false;
-        Modal::new(egui::Id::NULL.with("confirm_reset")).show(ui.ctx(), |ui| {
+        Modal::new(egui::Id::NULL.with("account")).show(ui.ctx(), |ui| {
             ui.set_width(300.0);
-            ui.label(RichText::new("Apagar tudo?").size(22.0).strong());
+            let title = if deleting { "Apagar a conta?" } else { "Sair da conta?" };
+            ui.label(RichText::new(title).size(22.0).strong());
             ui.add_space(6.0);
-            ui.add(egui::Label::new(theme::muted(
-                "Seu perfil, conversas, publicações e anotações salvos neste aparelho serão apagados.",
-            )).wrap());
+            if deleting {
+                ui.label(theme::muted("Suas mensagens, publicações e anotações serão apagadas para todos. Digite sua senha."));
+                theme::pill_field(ui, "delete_password", &mut self.me.password, "Senha", 300.0, 50.0, 100, true);
+                if let Some(e) = &self.me.status {
+                    ui.label(RichText::new(e).color(theme::DANGER));
+                }
+            }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if theme::pill_button_colored(ui, "Cancelar", 142.0, 46.0, true, theme::SURFACE_HI, theme::TEXT).clicked() {
                     no = true;
                 }
-                if theme::pill_button_colored(ui, "Apagar", 142.0, 46.0, true, egui::Color32::WHITE, egui::Color32::BLACK).clicked() {
+                let ready = !deleting || (!busy && !self.me.password.is_empty());
+                let label = if deleting { "Apagar" } else { "Sair" };
+                if theme::pill_button(ui, label, 142.0, 46.0, ready).clicked() {
                     yes = true;
                 }
             });
         });
         if no {
-            self.me.confirm_reset = false;
+            self.me.confirm_delete = false;
+            self.me.confirm_logout = false;
         }
-        if yes {
-            self.reset_all();
+        if yes && deleting {
+            let password = self.me.password.clone();
+            self.request(Job::Account, move |api| {
+                api.delete::<serde_json::Value>("/me", serde_json::json!({ "password": password }))
+                    .map(|_| Reply::AccountGone)
+            });
+        } else if yes {
+            self.logout();
         }
     }
 
     fn ui_edit_profile(&mut self, ui: &mut Ui) {
-        let name_ok = !self.me.name.trim().is_empty();
+        let busy = self.is_busy(Job::Profile);
+        let name_ok = !busy && !self.me.name.trim().is_empty();
+        let current = self.store.me().photo.and_then(|id| self.media_file(&id, false));
+        let shown = self.me.new_photo.clone().or(current);
         let mut back = false;
         let mut save = false;
         Panel::top("edit_header")
@@ -177,7 +196,7 @@ impl CallMeApp {
                 ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     let w = ui.available_width();
                     ui.vertical_centered(|ui| {
-                        let r = theme::avatar(ui, &self.me.name, self.me.photo.as_deref(), 120.0);
+                        let r = theme::avatar(ui, &self.me.name, shown.as_deref(), 120.0);
                         ui.add_space(8.0);
                         if r.clicked()
                             || theme::pill_button_colored(ui, "Alterar foto", 160.0, 42.0, true, theme::SURFACE_HI, theme::TEXT).clicked()
@@ -207,52 +226,23 @@ impl CallMeApp {
             }
         }
         if save && name_ok {
-            let old = self.store.profile.clone().unwrap_or_default();
-            let new_name = self.me.name.trim().to_string();
-            if old.photo != self.me.photo {
-                if let Some(p) = &old.photo {
-                    data::remove_media_file(p);
+            let name = self.me.name.trim().to_string();
+            let bio = self.me.bio.trim().to_string();
+            let photo = self.me.new_photo.clone();
+            self.me.status = None;
+            self.request(Job::Profile, move |api| {
+                let mut body = serde_json::json!({ "name": name, "bio": bio });
+                if let Some(path) = photo {
+                    body["photo"] = api.upload(&path, false)?.into();
                 }
-            }
-            if !data::same_name(&old.name, &new_name) || old.name != new_name {
-                self.rename_everywhere(&old.name, &new_name);
-            }
-            self.store.profile = Some(data::Profile {
-                name: new_name,
-                bio: self.me.bio.trim().to_string(),
-                photo: self.me.photo.clone(),
+                api.put("/me", body).map(Reply::Profile)
             });
-            self.me.editing = false;
-            self.mark_dirty();
-            self.save_now();
         } else if back {
             // Descarta foto nova que não foi salva.
-            let saved = self.store.profile.as_ref().and_then(|p| p.photo.clone());
-            if self.me.photo != saved {
-                if let Some(p) = &self.me.photo {
-                    data::remove_media_file(p);
-                }
+            if let Some(p) = self.me.new_photo.take() {
+                data::remove_media_file(&p);
             }
             self.me.editing = false;
-        }
-    }
-
-    /// Mantém publicações e anotações ligadas à pessoa quando ela troca de nome.
-    fn rename_everywhere(&mut self, old: &str, new: &str) {
-        for p in &mut self.store.posts {
-            if data::same_name(&p.author, old) {
-                p.author = new.to_string();
-            }
-        }
-        for n in &mut self.store.notes {
-            if data::same_name(&n.owner, old) {
-                n.owner = new.to_string();
-            }
-            for e in &mut n.editors {
-                if data::same_name(e, old) {
-                    *e = new.to_string();
-                }
-            }
         }
     }
 }
