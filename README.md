@@ -25,7 +25,7 @@ cd server
 npm install
 npx wrangler login
 npx wrangler d1 create call-me          # copie o database_id para wrangler.toml
-npx wrangler r2 bucket create call-me-media
+npx wrangler kv namespace create call-me-media   # copie o id para wrangler.toml
 npm run db:remote
 npm run deploy
 ```

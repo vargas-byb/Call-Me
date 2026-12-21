@@ -1,4 +1,4 @@
-// Servidor do Call-Me: Cloudflare Worker + D1 (dados) + R2 (fotos e vídeos).
+// Servidor do Call-Me: Cloudflare Worker + D1 (dados) + KV (fotos e vídeos).
 
 const MAX_MEDIA = 25 * 1024 * 1024;
 const MIMES = ["image/jpeg", "image/png", "video/mp4"];
@@ -148,7 +148,7 @@ async function deleteMe({ req, db, env, user }) {
   const data = await body(req);
   await checkPassword(db, user, data.password, `delete:${user.id}`);
   const files = await db.prepare("SELECT id FROM media WHERE owner_id = ?").bind(user.id).all();
-  if (files.results.length) await env.MEDIA.delete(files.results.map((m) => m.id));
+  await Promise.all(files.results.map((m) => env.MEDIA.delete(m.id)));
   const id = user.id;
   const run = (sql, ...args) => db.prepare(sql).bind(...args);
   await db.batch([
@@ -218,18 +218,19 @@ async function upload({ req, db, env, user }) {
   await limit(db, `up:${user.id}`, 40, 3600);
   await attempt(db, `up:${user.id}`);
   const id = random(16);
-  await env.MEDIA.put(id, req.body, { httpMetadata: { contentType: mime } });
+  const bytes = await req.arrayBuffer();
+  if (bytes.byteLength > MAX_MEDIA) fail(413, "O arquivo passa de 25 MB.");
+  await env.MEDIA.put(id, bytes, { metadata: { mime } });
   await db.prepare("INSERT INTO media (id, owner_id, mime, created) VALUES (?, ?, ?, ?)").bind(id, user.id, mime, now()).run();
   return json({ id });
 }
 
 async function download({ env, params }) {
-  const object = await env.MEDIA.get(params[0]);
-  if (!object) fail(404, "Arquivo não encontrado.");
-  return new Response(object.body, {
+  const { value, metadata } = await env.MEDIA.getWithMetadata(params[0], "stream");
+  if (!value) fail(404, "Arquivo não encontrado.");
+  return new Response(value, {
     headers: {
-      "content-type": object.httpMetadata?.contentType ?? "application/octet-stream",
-      "content-length": String(object.size),
+      "content-type": metadata?.mime ?? "application/octet-stream",
       "x-content-type-options": "nosniff",
     },
   });

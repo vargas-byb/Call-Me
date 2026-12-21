@@ -8,6 +8,7 @@ database_name = "call-me"
 # Troque pelo ID devolvido por `npx wrangler d1 create call-me`.
 database_id = "00000000-0000-0000-0000-000000000000"
 
-[[r2_buckets]]
+[[kv_namespaces]]
 binding = "MEDIA"
-bucket_name = "call-me-media"
+# Troque pelo ID devolvido por `npx wrangler kv namespace create call-me-media`.
+id = "00000000000000000000000000000000"
