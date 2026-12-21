@@ -4,11 +4,19 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.ImageDecoder;
 import android.net.Uri;
+import android.os.Bundle;
 import android.util.Log;
+import android.view.MotionEvent;
+import android.view.View;
+import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.content.FileProvider;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import com.google.androidgamesdk.GameActivity;
 
@@ -30,6 +38,40 @@ public class MainActivity extends GameActivity {
     private static final String TAG = "CallMe";
 
     private boolean pendingSquare = false;
+    private View content;
+
+    /**
+     * Encolhe a área de desenho para ela nunca ficar atrás da barra de status,
+     * do recorte da câmera, dos botões de navegação ou do teclado.
+     */
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        content = findViewById(android.R.id.content);
+        ViewCompat.setOnApplyWindowInsetsListener(content, (view, insets) -> {
+            Insets bars = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+            view.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, ime.bottom));
+            return WindowInsetsCompat.CONSUMED;
+        });
+    }
+
+    /** Os toques chegam em coordenadas da janela; converte para a área de desenho. */
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        if (content == null) {
+            return super.onTouchEvent(event);
+        }
+        MotionEvent moved = MotionEvent.obtain(event);
+        moved.offsetLocation(-content.getPaddingLeft(), -content.getPaddingTop());
+        try {
+            return super.onTouchEvent(moved);
+        } finally {
+            moved.recycle();
+        }
+    }
 
     private final ActivityResultLauncher<String[]> picker =
             registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
@@ -63,21 +105,23 @@ public class MainActivity extends GameActivity {
                 startActivity(intent);
             } catch (Throwable t) {
                 Log.e(TAG, "não foi possível abrir a mídia", t);
+                Toast.makeText(this, "Não foi possível abrir este arquivo.", Toast.LENGTH_SHORT).show();
             }
         });
     }
 
     private void importMedia(final Uri uri, final boolean square) {
         new Thread(() -> {
+            boolean video = false;
+            File out = null;
             try {
                 String mime = getContentResolver().getType(uri);
-                boolean video = mime != null && mime.startsWith("video/");
+                video = mime != null && mime.startsWith("video/");
                 File dir = new File(getFilesDir(), "media");
                 if (!dir.exists() && !dir.mkdirs()) {
                     throw new IOException("não foi possível criar a pasta de mídia");
                 }
                 String base = "m" + System.currentTimeMillis();
-                File out;
                 if (video) {
                     out = new File(dir, base + ".mp4");
                     copy(uri, out);
@@ -88,6 +132,11 @@ public class MainActivity extends GameActivity {
                 nativeOnMediaPicked(out.getAbsolutePath(), video);
             } catch (Throwable t) {
                 Log.e(TAG, "falha ao importar a mídia", t);
+                if (out != null && out.exists() && !out.delete()) {
+                    Log.w(TAG, "não foi possível apagar o arquivo incompleto");
+                }
+                // Caminho vazio avisa o app de que a importação falhou.
+                nativeOnMediaPicked("", video);
             }
         }, "call-me-import").start();
     }

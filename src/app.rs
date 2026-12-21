@@ -5,9 +5,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use eframe::egui::{self, vec2, Align2, Color32, FontId, Frame, Margin, Panel, Sense, Ui};
+use eframe::egui::{
+    self, epaint::ClippedShape, vec2, Color32, Frame, Margin, Panel, Sense, Ui,
+};
 
 use crate::{
+    anim,
     data::{self, MediaKind, MediaRef, Store},
     platform::{self, Picked},
     theme::{self, Icon},
@@ -35,6 +38,9 @@ pub struct ChatUi {
     pub draft: String,
     pub new_dialog: bool,
     pub new_name: String,
+    pub dialog_since: f64,
+    /// Conversa e instante da última mensagem enviada (para animar o balão).
+    pub sent: Option<(u64, f64)>,
 }
 
 #[derive(Default)]
@@ -44,6 +50,8 @@ pub struct MediaUi {
     pub caption: String,
     pub attached: Option<MediaRef>,
     pub status: Option<String>,
+    /// Publicação e instante da última curtida.
+    pub liked_at: Option<(u64, f64)>,
 }
 
 #[derive(Default)]
@@ -60,6 +68,20 @@ pub struct MeUi {
     pub photo: Option<String>,
     pub status: Option<String>,
     pub confirm_reset: bool,
+    pub dialog_since: f64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Screen {
+    /// 0 = nome, 1 = aba, 2 = tela de detalhe.
+    level: u8,
+    tab: Tab,
+}
+
+struct Transition {
+    push: bool,
+    start: f64,
+    old: Vec<ClippedShape>,
 }
 
 pub struct CallMeApp {
@@ -77,6 +99,15 @@ pub struct CallMeApp {
     pub me: MeUi,
     pub pick_for: Option<PickFor>,
     applied_scale: f32,
+    /// Instante em que a tela atual apareceu (entradas em cascata).
+    pub entered: f64,
+    transition: Option<Transition>,
+    tab_fade: Option<f64>,
+    nav_from: f32,
+    nav_to: f32,
+    nav_since: f64,
+    welcome: Option<f64>,
+    back_requested: bool,
 }
 
 impl CallMeApp {
@@ -97,6 +128,14 @@ impl CallMeApp {
             me: MeUi::default(),
             pick_for: None,
             applied_scale: 1.0,
+            entered: 0.0,
+            transition: None,
+            tab_fade: None,
+            nav_from: 0.0,
+            nav_to: 0.0,
+            nav_since: -10.0,
+            welcome: None,
+            back_requested: false,
         }
     }
 
@@ -112,30 +151,70 @@ impl CallMeApp {
 
     fn on_picked(&mut self, p: Picked) {
         let kind = if p.is_video { MediaKind::Video } else { MediaKind::Image };
-        match self.pick_for.take() {
-            Some(PickFor::PostMedia) => {
+        let target = self.pick_for.take();
+        if p.path.is_empty() {
+            let msg = Some("Não foi possível importar o arquivo. Tente outro.".to_string());
+            match target {
+                Some(PickFor::Avatar) => self.me.status = msg,
+                _ => self.media.status = msg,
+            }
+            return;
+        }
+        match target {
+            Some(PickFor::PostMedia) if self.media.composing => {
                 if let Some(old) = self.media.attached.take() {
                     data::remove_media_file(&old.path);
                 }
                 self.media.attached = Some(MediaRef { path: p.path, kind });
                 self.media.status = None;
             }
-            Some(PickFor::Avatar) => {
-                if let Some(old) = self.me.photo.take() {
-                    let in_use = self
-                        .store
-                        .profile
-                        .as_ref()
-                        .and_then(|pr| pr.photo.as_deref())
-                        == Some(old.as_str());
-                    if !in_use {
-                        data::remove_media_file(&old);
-                    }
-                }
+            Some(PickFor::Avatar) if self.me.editing => {
+                self.discard_new_photo();
                 self.me.photo = Some(p.path);
                 self.me.status = None;
             }
-            None => data::remove_media_file(&p.path),
+            // A tela que pediu o arquivo já foi fechada.
+            _ => data::remove_media_file(&p.path),
+        }
+    }
+
+    /// Apaga a foto escolhida na edição que ainda não foi salva no perfil.
+    fn discard_new_photo(&mut self) {
+        let saved = self.store.profile.as_ref().and_then(|p| p.photo.clone());
+        if let Some(p) = self.me.photo.take() {
+            if saved.as_ref() != Some(&p) {
+                data::remove_media_file(&p);
+            }
+        }
+    }
+
+    pub fn close_profile_editor(&mut self) {
+        self.discard_new_photo();
+        self.me.editing = false;
+    }
+
+    pub fn close_compose(&mut self) {
+        if let Some(old) = self.media.attached.take() {
+            data::remove_media_file(&old.path);
+        }
+        self.media.composing = false;
+    }
+
+    /// Fecha a anotação aberta; se ficou em branco, não é guardada.
+    pub fn close_note(&mut self) {
+        if let Some(id) = self.notes.open.take() {
+            let me = self.store.me().to_string();
+            let before = self.store.notes.len();
+            self.store.notes.retain(|n| {
+                !(n.id == id
+                    && data::same_name(&n.owner, &me)
+                    && n.title.trim().is_empty()
+                    && n.body.trim().is_empty()
+                    && n.editors.is_empty())
+            });
+            if self.store.notes.len() != before {
+                self.mark_dirty();
+            }
         }
     }
 
@@ -151,6 +230,7 @@ impl CallMeApp {
 
     fn ui_nav(&mut self, ui: &mut Ui) {
         Panel::bottom("nav")
+            .show_separator_line(false)
             .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(4, 6)))
             .show(ui, |ui| {
                 let top = ui.max_rect().top() - 6.0;
@@ -167,39 +247,91 @@ impl CallMeApp {
                     (Tab::Calls, Icon::Phone, "Ligações"),
                     (Tab::Me, Icon::Person, "Você"),
                 ];
-                ui.horizontal(|ui| {
-                    let w = ui.available_width() / tabs.len() as f32;
-                    for (tab, icon, label) in tabs {
-                        let (rect, resp) = ui.allocate_exact_size(vec2(w, 58.0), Sense::click());
-                        let active = self.tab == tab;
-                        let color = if active { Color32::BLACK } else { theme::MUTED };
-                        let icon_pos = rect.center_top() + vec2(0.0, 19.0);
-                        if active {
-                            ui.painter().rect_filled(
-                                egui::Rect::from_center_size(icon_pos, vec2(58.0, 32.0)),
-                                egui::CornerRadius::same(16),
-                                Color32::WHITE,
-                            );
-                        }
-                        theme::paint_icon(ui, icon, icon_pos, 22.0, color);
-                        ui.painter().text(
-                            rect.center_top() + vec2(0.0, 44.0),
-                            Align2::CENTER_CENTER,
-                            label,
-                            FontId::proportional(12.0),
-                            if active { Color32::WHITE } else { theme::MUTED },
-                        );
-                        if resp.clicked() {
-                            self.tab = tab;
-                        }
+                let current = tabs.iter().position(|t| t.0 == self.tab).unwrap_or(0) as f32;
+                let t = anim::progress(ui.ctx(), self.nav_since, 0.5);
+                let mut pos = self.nav_from + (self.nav_to - self.nav_from) * anim::spring(t);
+                if current != self.nav_to {
+                    self.nav_from = pos;
+                    self.nav_to = current;
+                    self.nav_since = anim::now(ui.ctx());
+                    ui.ctx().request_repaint();
+                }
+                if t >= 1.0 {
+                    pos = self.nav_to;
+                }
+
+                let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
+                let w = bar.width() / tabs.len() as f32;
+                // Pílula que desliza e estica de uma aba para a outra.
+                let stretch = if t < 1.0 {
+                    (self.nav_to - self.nav_from).abs() * 14.0 * (t * std::f32::consts::PI).sin()
+                } else {
+                    0.0
+                };
+                let pill = egui::Rect::from_center_size(
+                    egui::pos2(bar.left() + w * (pos + 0.5), bar.top() + 19.0),
+                    vec2((w - 8.0).min(58.0) + stretch, 32.0),
+                );
+                ui.painter().rect_filled(pill, egui::CornerRadius::same(16), Color32::WHITE);
+
+                for (i, (tab, icon, label)) in tabs.into_iter().enumerate() {
+                    let rect = egui::Rect::from_min_size(
+                        bar.min + vec2(w * i as f32, 0.0),
+                        vec2(w, 58.0),
+                    );
+                    let resp = ui.interact(rect, egui::Id::NULL.with(("nav_tab", i)), Sense::click());
+                    let active = self.tab == tab;
+                    let under_pill = (pos - i as f32).abs() < 0.5;
+                    let color = if under_pill { Color32::BLACK } else { theme::MUTED };
+                    let bounce = if active && t < 1.0 {
+                        1.0 + 0.3 * (t * std::f32::consts::PI).sin()
+                    } else {
+                        1.0
+                    };
+                    let k = anim::press(ui.ctx(), resp.id, resp.is_pointer_button_down_on());
+                    theme::paint_icon(
+                        ui,
+                        icon,
+                        rect.center_top() + vec2(0.0, 19.0),
+                        22.0 * bounce * k * k,
+                        color,
+                    );
+                    theme::paint_text_fit(
+                        ui,
+                        rect.center_top() + vec2(0.0, 45.0),
+                        label,
+                        12.0,
+                        if active { Color32::WHITE } else { theme::MUTED },
+                        w - 2.0,
+                    );
+                    if resp.clicked() {
+                        self.tab = tab;
                     }
-                });
+                }
             });
+    }
+
+    fn screen(&self) -> Screen {
+        let level = if self.store.profile.is_none() {
+            0
+        } else if self.in_detail_view() {
+            2
+        } else {
+            1
+        };
+        Screen { level, tab: self.tab }
     }
 
     fn ui_home(&mut self, ui: &mut Ui) {
         if !self.in_detail_view() {
             self.ui_nav(ui);
+        }
+        // Ao trocar de aba, só o conteúdo aparece em zoom; a barra fica parada.
+        let fade = self.tab_fade.map(|s| anim::ease(anim::progress(ui.ctx(), s, 0.32)));
+        let center = ui.available_rect_before_wrap().center();
+        let start = anim::mark(ui);
+        if let Some(e) = fade {
+            ui.set_opacity(e);
         }
         match self.tab {
             Tab::Chats => self.ui_chats(ui),
@@ -208,14 +340,131 @@ impl CallMeApp {
             Tab::Calls => self.ui_calls(ui),
             Tab::Me => self.ui_me(ui),
         }
+        ui.set_opacity(1.0);
+        if let Some(e) = fade {
+            if e < 1.0 {
+                let end = anim::mark(ui);
+                anim::transform(ui, start, end, anim::scale_about(center, 0.96 + 0.04 * e));
+            } else {
+                self.tab_fade = None;
+            }
+        }
+    }
+
+    /// Desenha a tela atual e, se preciso, a transição entre ela e a anterior.
+    fn ui_screens(&mut self, ui: &mut Ui) {
+        let area = ui.max_rect();
+        let width = area.width();
+        let running = self.transition.take().and_then(|t| {
+            let p = anim::progress(ui.ctx(), t.start, anim::TRANSITION);
+            (p < 1.0).then(|| (anim::ease(p), t))
+        });
+
+        // Entrando: a tela antiga vai para a esquerda, por baixo da nova.
+        if let Some((e, t)) = running.as_ref().filter(|(_, t)| t.push) {
+            anim::paint_snapshot(ui, &t.old, -0.3 * width * e);
+            anim::dim(ui, area, -0.3 * width * e, *e);
+        }
+
+        let before = self.screen();
+        let start = anim::mark(ui);
+        ui.painter().rect_filled(area, 0.0, theme::BG);
+        if self.store.profile.is_none() {
+            self.ui_name(ui);
+        } else {
+            self.ui_home(ui);
+        }
+        let end = anim::mark(ui);
+
+        if let Some((e, t)) = &running {
+            if t.push {
+                anim::transform(ui, start, end, anim::slide(width * (1.0 - e), 0.0));
+            } else {
+                // Voltando: a tela antiga sai pela direita, por cima da nova.
+                let x = -0.3 * width * (1.0 - e);
+                anim::transform(ui, start, end, anim::slide(x, 0.0));
+                anim::dim(ui, area, x, 1.0 - e);
+                anim::paint_snapshot(ui, &t.old, width * e);
+            }
+        }
+        self.transition = running.map(|(_, t)| t);
+
+        if std::mem::take(&mut self.back_requested) {
+            self.go_back();
+        }
+
+        let after = self.screen();
+        if after != before {
+            let time = anim::now(ui.ctx());
+            self.entered = time;
+            if before.level == 0 {
+                self.welcome = Some(time);
+            } else if before.level != after.level {
+                // A tela desenhada neste quadro é a que está saindo.
+                self.transition = Some(Transition {
+                    push: after.level > before.level,
+                    start: time,
+                    old: anim::snapshot(ui, start, end),
+                });
+            } else {
+                self.tab_fade = Some(time);
+            }
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// Indica se uma transição de tela está em andamento.
+    pub fn in_transition(&self) -> bool {
+        self.transition.is_some()
+    }
+
+    /// Saudação em tela cheia, no estilo da configuração inicial do iPhone.
+    fn ui_welcome(&mut self, ui: &mut Ui) {
+        const TOTAL: f32 = 2.6;
+        let Some(start) = self.welcome else { return };
+        let ctx = ui.ctx().clone();
+        let t = anim::progress(&ctx, start, TOTAL) * TOTAL;
+        if t >= TOTAL {
+            self.welcome = None;
+            self.entered = anim::now(&ctx);
+            return;
+        }
+        let out = ((t - (TOTAL - 0.5)) / 0.5).clamp(0.0, 1.0);
+        let name = self.store.me().to_string();
+        let mut skip = false;
+        egui::Area::new(egui::Id::NULL.with("welcome"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::Pos2::ZERO)
+            .show(&ctx, |ui| {
+                let screen = ctx.content_rect();
+                let resp = ui.allocate_rect(screen, Sense::click());
+                skip = resp.clicked() && out == 0.0;
+                ui.set_opacity(1.0 - out);
+                ui.painter().rect_filled(screen, 0.0, theme::BG);
+                let words = [("Olá,", 56.0, theme::TEXT, 0.15), (name.as_str(), 40.0, theme::MUTED, 0.6)];
+                for (i, (word, size, color, delay)) in words.into_iter().enumerate() {
+                    let e = anim::ease(((t - delay) / 0.8).clamp(0.0, 1.0));
+                    let pos = screen.center() + vec2(0.0, -30.0 + 66.0 * i as f32 + (1.0 - e) * 30.0 - out * 40.0);
+                    theme::paint_text_fit(ui, pos, word, size * (0.9 + 0.1 * e), color.gamma_multiply(e), screen.width() - 40.0);
+                }
+            });
+        if skip {
+            self.welcome = Some(anim::now(&ctx) - (TOTAL - 0.5) as f64);
+        }
     }
 
     /// Cabeçalho padrão das abas.
     pub fn header(&self, ui: &mut Ui, title: &str) {
         Panel::top("header")
+            .show_separator_line(false)
             .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(18, 14)))
             .show(ui, |ui| {
-                ui.label(egui::RichText::new(title).size(26.0).strong().color(theme::TEXT));
+                anim::reveal(ui, self.entered, 0, |ui| {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(title).size(28.0).strong().color(theme::TEXT))
+                            .truncate(),
+                    );
+                });
                 let r = ui.max_rect();
                 ui.painter().hline(
                     r.x_range().expand(18.0),
@@ -225,21 +474,28 @@ impl CallMeApp {
             });
     }
 
-    /// Fecha a tela de detalhe atual (conversa, nota, perfil, nova publicação).
+    /// Botão voltar: fecha diálogo ou tela de detalhe; na raiz, sai para o celular.
     pub fn go_back(&mut self) {
-        match self.tab {
-            Tab::Chats => self.chat.open = None,
-            Tab::Notes => self.notes.open = None,
-            Tab::Me => self.me.editing = false,
-            Tab::Media => {
-                if self.media.composing {
-                    if let Some(old) = self.media.attached.take() {
-                        data::remove_media_file(&old.path);
-                    }
-                    self.media.composing = false;
-                }
+        if self.chat.new_dialog {
+            self.chat.new_dialog = false;
+            return;
+        }
+        if self.me.confirm_reset {
+            self.me.confirm_reset = false;
+            return;
+        }
+        if self.in_detail_view() {
+            match self.tab {
+                Tab::Chats => self.chat.open = None,
+                Tab::Notes => self.close_note(),
+                Tab::Me => self.close_profile_editor(),
+                Tab::Media => self.close_compose(),
+                Tab::Calls => {}
             }
-            Tab::Calls => {}
+        } else if self.store.profile.is_some() && self.tab != Tab::Chats {
+            self.tab = Tab::Chats;
+        } else {
+            platform::minimize();
         }
     }
 
@@ -280,31 +536,41 @@ impl eframe::App for CallMeApp {
             i.key_pressed(egui::Key::BrowserBack) || i.key_pressed(egui::Key::Escape)
         });
         if back {
-            self.go_back();
+            // Tratado depois de desenhar, para a transição guardar a tela que sai.
+            self.back_requested = true;
+            ctx.request_repaint();
         }
         let scale = self.store.scale();
         if (scale - self.applied_scale).abs() > 0.001 {
             ctx.set_zoom_factor(scale);
             self.applied_scale = scale;
         }
-        if self.dirty {
-            if self.last_change.elapsed() >= Duration::from_millis(500) {
-                self.save_now();
-            } else {
-                ctx.request_repaint_after(Duration::from_millis(600));
-            }
+        // Ao ir para segundo plano o Android pode encerrar o app sem aviso.
+        let hidden = ctx.input(|i| !i.focused);
+        if self.dirty && (hidden || self.last_change.elapsed() >= Duration::from_millis(500)) {
+            self.save_now();
         }
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        if self.store.profile.is_none() {
-            self.ui_name(ui);
-        } else {
-            self.ui_home(ui);
-        }
+        self.ui_screens(ui);
+        self.ui_welcome(ui);
+
         // Mostra/esconde o teclado do Android conforme há um campo de texto em foco.
-        let focus = ui.ctx().memory(|m| m.focused());
-        platform::sync_keyboard(ui.ctx().egui_wants_keyboard_input(), focus);
+        let ctx = ui.ctx().clone();
+        let focus = ctx.memory(|m| m.focused());
+        let wants = ctx.egui_wants_keyboard_input();
+        let tapped = ctx.input(|i| i.pointer.primary_clicked());
+        platform::sync_keyboard(wants, focus, tapped);
+        if wants {
+            // O texto do teclado virtual não acorda o app; é preciso consultar.
+            ctx.request_repaint_after(Duration::from_millis(30));
+        }
+        if self.dirty {
+            ctx.request_repaint_after(Duration::from_millis(600));
+        }
+        // Mantém os "há 5 min" atualizados.
+        ctx.request_repaint_after(Duration::from_secs(30));
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

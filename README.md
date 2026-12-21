@@ -26,9 +26,20 @@ App de celular (Android) feito em **Rust** com [egui/eframe](https://github.com/
 
 Ao criar uma tag `v*` (ex.: `v0.1.0`), o APK também vai para **Releases**.
 
-**Assinatura:** sem configuração, cada build usa uma chave temporária (para atualizar por cima de uma
-versão instalada, desinstale antes). Para ter assinatura estável, crie os Secrets
-`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` e `ANDROID_KEY_PASSWORD`.
+### Para atualizar sem desinstalar
+
+O Android só instala uma versão por cima da outra se as duas tiverem a mesma assinatura. Cadastre em
+**Settings → Secrets and variables → Actions → New repository secret**:
+
+| Nome | Valor |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | a chave (`.jks`) convertida em base64 |
+| `ANDROID_KEYSTORE_PASSWORD` | a senha da chave |
+
+O alias padrão é `callme` (mude com `ANDROID_KEY_ALIAS`; se a senha da chave for diferente, use `ANDROID_KEY_PASSWORD`).
+Guarde a chave: sem ela não dá para atualizar quem já instalou. Nunca a envie para o repositório.
+
+Sem os Secrets, cada build usa uma chave temporária e é preciso desinstalar antes de atualizar.
 
 ## Estrutura
 

@@ -1,5 +1,6 @@
 //! Call-Me — conversas, mídias e anotações, feito em Rust com egui.
 
+mod anim;
 mod app;
 mod data;
 mod platform;

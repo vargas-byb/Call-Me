@@ -6,6 +6,7 @@ use eframe::egui::{
 };
 
 use crate::{
+    anim,
     app::{CallMeApp, PickFor},
     data::{self, MediaKind, MediaRef, Post},
     platform::{self, PickMode},
@@ -42,9 +43,13 @@ impl CallMeApp {
                     ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                         let me = self.store.me().to_string();
                         let my_photo = self.store.profile.as_ref().and_then(|p| p.photo.clone());
-                        for (i, post) in self.store.posts.iter().enumerate().rev() {
-                            if let Some(a) = post_card(ui, i, post, &me, my_photo.as_deref()) {
-                                action = Some(a);
+                        for (pos, (i, post)) in self.store.posts.iter().enumerate().rev().enumerate() {
+                            let liked = self.media.liked_at.filter(|l| l.0 == post.id).map(|l| l.1);
+                            let a = anim::reveal(ui, self.entered, pos + 1, |ui| {
+                                post_card(ui, i, post, &me, my_photo.as_deref(), liked)
+                            });
+                            if a.is_some() {
+                                action = a;
                             }
                         }
                         ui.add_space(90.0);
@@ -54,7 +59,7 @@ impl CallMeApp {
             })
             .inner;
 
-        if theme::fab(ui, "fab_media", area) {
+        if !self.in_transition() && theme::fab(ui, "fab_media", area, self.entered) {
             self.media.composing = true;
             self.media.title.clear();
             self.media.caption.clear();
@@ -66,6 +71,8 @@ impl CallMeApp {
             Some(PostAction::Like(i)) => {
                 let p = &mut self.store.posts[i];
                 p.liked = !p.liked;
+                self.media.liked_at = p.liked.then(|| (p.id, anim::now(ui.ctx())));
+                ui.ctx().request_repaint();
                 p.likes = if p.liked { p.likes + 1 } else { p.likes.saturating_sub(1) };
                 self.mark_dirty();
             }
@@ -93,18 +100,21 @@ impl CallMeApp {
         let mut publish = false;
 
         Panel::top("compose_header")
+            .show_separator_line(false)
             .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(8, 8)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if theme::icon_button(ui, Icon::Close, 44.0, None, theme::TEXT).clicked() {
                         cancel = true;
                     }
-                    ui.label(RichText::new("Nova publicação").size(19.0).strong());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(6.0);
                         if theme::pill_button(ui, "Publicar", 104.0, 40.0, can_publish).clicked() {
                             publish = true;
                         }
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.add(egui::Label::new(RichText::new("Nova publicação").size(19.0).strong()).truncate());
+                        });
                     });
                 });
             });
@@ -161,10 +171,7 @@ impl CallMeApp {
             }
         }
         if cancel {
-            if let Some(old) = self.media.attached.take() {
-                data::remove_media_file(&old.path);
-            }
-            self.media.composing = false;
+            self.close_compose();
         }
         if publish && can_publish {
             let id = self.store.new_id();
@@ -227,7 +234,14 @@ fn media_view(ui: &mut Ui, m: &MediaRef, width: f32, tappable: bool) -> bool {
     }
 }
 
-fn post_card(ui: &mut Ui, index: usize, post: &Post, me: &str, my_photo: Option<&str>) -> Option<PostAction> {
+fn post_card(
+    ui: &mut Ui,
+    index: usize,
+    post: &Post,
+    me: &str,
+    my_photo: Option<&str>,
+    liked_at: Option<f64>,
+) -> Option<PostAction> {
     let mut action = None;
     let mine = data::same_name(&post.author, me);
     Frame::new().inner_margin(Margin::symmetric(14, 12)).show(ui, |ui| {
@@ -237,7 +251,10 @@ fn post_card(ui: &mut Ui, index: usize, post: &Post, me: &str, my_photo: Option<
                 let col_w = ui.available_width();
                 ui.set_width(col_w);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&post.author).strong().size(17.0));
+                    ui.scope(|ui| {
+                        ui.set_max_width((col_w - 130.0).max(60.0));
+                        ui.add(egui::Label::new(RichText::new(&post.author).strong().size(17.0)).truncate());
+                    });
                     ui.label(theme::muted(format!("· {}", data::time_ago(post.ts))).size(14.0));
                     if mine {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -266,7 +283,22 @@ fn post_card(ui: &mut Ui, index: usize, post: &Post, me: &str, my_photo: Option<
                     (Icon::Heart, theme::MUTED)
                 };
                 let (rect, resp) = ui.allocate_exact_size(vec2(84.0, 36.0), Sense::click());
-                theme::paint_icon(ui, icon, rect.left_center() + vec2(14.0, 0.0), 22.0, color);
+                let t = liked_at.map_or(1.0, |s| anim::progress(ui.ctx(), s, 0.7));
+                let heart = rect.left_center() + vec2(14.0, 0.0);
+                if t < 1.0 {
+                    // Explosão de pontinhos ao curtir.
+                    for n in 0..8 {
+                        let a = n as f32 / 8.0 * std::f32::consts::TAU;
+                        let d = 10.0 + 16.0 * anim::ease(t);
+                        ui.painter().circle_filled(
+                            heart + vec2(a.cos(), a.sin()) * d,
+                            2.2 * (1.0 - t),
+                            theme::ACCENT,
+                        );
+                    }
+                }
+                let size = 22.0 * if t < 1.0 { 0.4 + 0.6 * anim::spring(t) } else { 1.0 };
+                theme::paint_icon(ui, icon, heart, size, color);
                 ui.painter().text(
                     rect.left_center() + vec2(34.0, 0.0),
                     Align2::LEFT_CENTER,
