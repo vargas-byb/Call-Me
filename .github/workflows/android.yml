@@ -81,7 +81,7 @@ jobs:
           KS="$RUNNER_TEMP/release.jks"
           if [ -n "$KS_B64" ]; then
             echo "$KS_B64" | base64 -d > "$KS"
-            PASS="$KS_PASS"; ALIAS="$KS_ALIAS"; KEYPASS="${KS_KEY_PASS:-$KS_PASS}"
+            PASS="$KS_PASS"; ALIAS="${KS_ALIAS:-callme}"; KEYPASS="${KS_KEY_PASS:-$KS_PASS}"
           else
             echo "::warning::Sem chave própria nos Secrets: usando uma chave temporária. Cada build terá uma assinatura diferente (para atualizar por cima, desinstale o app antes)."
             PASS="$(openssl rand -hex 16)"; ALIAS="callme"; KEYPASS="$PASS"
