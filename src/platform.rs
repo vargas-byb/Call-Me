@@ -198,7 +198,7 @@ mod android {
         }
         if state.text.is_empty() {
             drop(last);
-            reset_ime(app);
+            reset_ime(app, PASSWORD.load(std::sync::atomic::Ordering::Relaxed));
             return Vec::new();
         }
         let old: Vec<char> = last.chars().collect();
