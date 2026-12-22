@@ -8,3 +8,5 @@ android/local.properties
 .idea/
 *.jks
 *.keystore
+server/node_modules/
+server/.wrangler/

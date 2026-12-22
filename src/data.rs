@@ -21,6 +21,11 @@ pub struct Message {
     pub from_me: bool,
     pub text: String,
     pub ts: i64,
+    #[serde(default)]
+    pub id: String,
+    /// Na fila, ainda não entregue ao servidor.
+    #[serde(default)]
+    pub pending: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -28,6 +33,9 @@ pub struct Chat {
     pub id: u64,
     pub name: String,
     pub messages: Vec<Message>,
+    /// Código Call-Me do contato. Sem código, a conversa fica só neste aparelho.
+    #[serde(default)]
+    pub peer: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -141,6 +149,10 @@ pub fn now() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+pub fn now_nanos() -> u128 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
 }
 
 /// "agora", "há 5 min", "há 2 h", "há 3 d"…

@@ -56,6 +56,7 @@ jobs:
       - name: Compilar o código Rust (arm64)
         env:
           CALL_ME_VERSION: 0.1.${{ github.run_number }}
+          CALL_ME_SERVER: ${{ vars.CALL_ME_SERVER || 'https://call-me-relay.eltin777dogeras.workers.dev' }}
         run: |
           cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release --lib
 
