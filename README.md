@@ -1,78 +1,137 @@
+<div align="center">
+
+<img src="docs/icon.png" alt="Ícone do Call-Me" width="140">
+
 # Call-Me
 
-Visual todo em **preto e branco**, no estilo do WhatsApp.
+**Conversas, mídias e anotações em um só app, num visual todo em preto e branco.**
 
-App de celular (Android) feito em **Rust** com [egui/eframe](https://github.com/emilk/egui).
+[![Gerar APK](https://github.com/vargas-byb/Call-Me/actions/workflows/android.yml/badge.svg)](https://github.com/vargas-byb/Call-Me/actions/workflows/android.yml)
+![Android 9+](https://img.shields.io/badge/Android-9%2B-000000?logo=android&logoColor=white)
+![Rust](https://img.shields.io/badge/Rust-000000?logo=rust&logoColor=white)
+![egui](https://img.shields.io/badge/UI-egui-000000)
 
-## Telas
+[Telas](#-telas) · [Recursos](#-recursos) · [Instalação](#-instalação) · [Desenvolvimento](#-desenvolvimento) · [Próximos passos](#-próximos-passos)
 
-1. **Entrada**: criar conta ou entrar com usuário e senha.
-2. **Olá, {nome}** com barra inferior de cinco abas:
-   - **Conversas**: lista e chat no estilo WhatsApp.
-   - **Mídias**: feed no estilo Twitter, com foto ou vídeo, título e legenda.
-   - **Anotações**: bloco de notas visível para todos. Só o dono (ou editores que ele adicionar) altera.
-   - **Ligações**: tela "Em breve".
-   - **Você**: perfil (foto, nome, bio) e configurações.
+</div>
 
-> **Contas e servidor:** cada pessoa cria usuário e senha. Conversas, mídias e anotações passam pelo
-> servidor em `server/`. As mensagens **não** têm criptografia de ponta a ponta: quem administra o
-> servidor consegue lê-las. Não há notificações com o app fechado.
+---
 
-## Publicar o servidor (Cloudflare)
+## 📱 Telas
+
+| Conversas | Chat | Mídias | Anotações | Você |
+|:---:|:---:|:---:|:---:|:---:|
+| <img src="docs/screens/conversas.png" width="160" alt="Lista de conversas"> | <img src="docs/screens/chat.png" width="160" alt="Chat"> | <img src="docs/screens/midias.png" width="160" alt="Feed de mídias"> | <img src="docs/screens/anotacoes.png" width="160" alt="Anotações"> | <img src="docs/screens/perfil.png" width="160" alt="Perfil"> |
+
+<sub>Capturas feitas na versão de desenvolvimento (computador), com dados de exemplo (de uma versão anterior ao login).</sub>
+
+## ✨ Recursos
+
+| | |
+|---|---|
+| 💬 **Conversas** | Lista e chat no estilo WhatsApp, com as mais recentes no topo |
+| 🖼️ **Mídias** | Feed com foto ou vídeo, título, legenda e curtidas |
+| 📝 **Anotações** | Bloco de notas em que só o dono e os editores adicionados alteram |
+| 📞 **Ligações** | Em breve |
+| 👤 **Perfil** | Foto, nome, bio e quatro tamanhos de texto |
+| 🎞️ **Animações** | Transições, efeito de mola e entradas em cascata inspiradas no iOS |
+| 📐 **Tela adaptável** | Respeita barra de status, recorte da câmera, botões do sistema e teclado |
+
+> [!IMPORTANT]
+> Conversas, mídias e anotações passam pelo servidor em `server/`. As mensagens **não** têm criptografia de ponta a ponta: quem administra o servidor consegue lê-las. Não há notificações com o app fechado.
+
+## ☁️ Servidor (Cloudflare)
 
 ```
 cd server
 npm install
 npx wrangler login
-npx wrangler d1 create call-me          # copie o database_id para wrangler.toml
-npx wrangler kv namespace create call-me-media   # copie o id para wrangler.toml
-npm run db:remote
+npm run db:remote                        # cria as tabelas
+npx wrangler secret put INVITE_CODE      # código exigido no cadastro
 npm run deploy
 ```
 
-Depois, em *Settings > Secrets and variables > Actions > Variables* do GitHub, crie `CALLME_SERVER`
-com o endereço `https://...` devolvido. Sem isso, o app pede o endereço na tela de entrada.
+Para publicar em outra conta, crie antes o banco D1 e o KV e coloque os IDs em `wrangler.toml`.
+Testes locais: `npm run db:local && npm run dev`, depois `npm test`.
 
-Para testar localmente: `npm run db:local && npm run dev`, depois `npm test`.
+## 📥 Instalação
 
-## Baixar o APK
+1. Abra a aba [**Actions**](https://github.com/vargas-byb/Call-Me/actions/workflows/android.yml) e entre na execução mais recente com ✅.
+2. Em **Artifacts**, baixe **Call-Me-apk** (é preciso estar logado no GitHub).
+3. Extraia o `.zip` e abra o `Call-Me.apk` no celular.
+4. Se o Android pedir, permita instalar de fontes desconhecidas.
 
-1. Abra a aba **Actions** deste repositório e entre na execução mais recente de **Gerar APK (Android)**.
-2. Em **Artifacts**, baixe **Call-Me-apk** (um .zip com o `Call-Me.apk`).
-3. No celular, abra o `.apk` e permita instalar de fontes desconhecidas quando o Android pedir.
+Requer **Android 9 ou superior** em aparelho de 64 bits (arm64). Ao criar uma tag `v*` (ex.: `v1.0.0`), o APK também é publicado em **Releases**.
 
-Ao criar uma tag `v*` (ex.: `v0.1.0`), o APK também vai para **Releases**.
+### Atualizar sem desinstalar
 
-**Assinatura:** sem configuração, cada build usa uma chave temporária (para atualizar por cima de uma
-versão instalada, desinstale antes). Para ter assinatura estável, crie os Secrets
-`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` e `ANDROID_KEY_PASSWORD`.
+O Android só instala uma versão por cima da outra se as duas tiverem a **mesma assinatura**. Para isso, cadastre em **Settings → Secrets and variables → Actions**:
 
-**Código de convite:** para só entrar quem você convidar, rode `npx wrangler secret put INVITE_CODE`
-dentro de `server/`. Sem esse segredo, o cadastro fica aberto.
+| Secret | Valor | Obrigatório |
+|---|---|:---:|
+| `ANDROID_KEYSTORE_BASE64` | Arquivo da chave (`.jks`) em base64 | ✅ |
+| `ANDROID_KEYSTORE_PASSWORD` | Senha da chave | ✅ |
+| `ANDROID_KEY_ALIAS` | Alias da chave (padrão: `callme`) | |
+| `ANDROID_KEY_PASSWORD` | Senha do alias, se for diferente | |
 
-## Estrutura
+Sem esses Secrets, cada build usa uma chave temporária e é preciso desinstalar antes de atualizar.
+
+> [!CAUTION]
+> Guarde a chave em local seguro e **nunca** a envie para o repositório.
+
+## 🛠 Desenvolvimento
+
+### Tecnologias
+
+- **[Rust](https://www.rust-lang.org/)** para toda a interface e a lógica
+- **[egui / eframe](https://github.com/emilk/egui)** para desenhar as telas
+- **Java** (uma `GameActivity`) para a integração com o Android
+- **GitHub Actions** para gerar o APK automaticamente
+
+### Estrutura
 
 ```
-src/            código Rust (telas em src/screens, dados em data.rs, tema em theme.rs)
-android/        projeto Gradle mínimo que empacota a .so do Rust num APK
-.github/        workflow que compila tudo e publica o APK
+src/
+├── app.rs          navegação, transições e estado do app
+├── anim.rs         animações
+├── theme.rs        cores, ícones e componentes
+├── data.rs         modelos e armazenamento (JSON)
+├── platform.rs     ponte com o Android (teclado, fotos, vídeos)
+└── screens/        uma tela por arquivo
+android/            projeto Gradle que empacota o app
+docs/               ícone e capturas deste README
 ```
 
-## Rodar no computador (para desenvolver)
+### Rodar no computador
 
-```
+```bash
 cargo run
 ```
 
-O seletor de foto/vídeo só existe no Android.
+Escolher e abrir fotos ou vídeos só funciona no Android.
 
-## Compilar o APK localmente
+### Compilar o APK localmente
 
-Precisa de Android SDK + NDK 28, `cargo install cargo-ndk`, `rustup target add aarch64-linux-android`:
+Requer JDK 17, Gradle 8.14, Android SDK 36 e NDK 28.
 
-```
+```bash
+cargo install cargo-ndk
+rustup target add aarch64-linux-android
+
 cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release --lib
 gradle -p android assembleRelease
 ```
 
-Para incluir celulares 32 bits, adicione `-t armeabi-v7a` (e o alvo `armv7-linux-androideabi`).
+O APK é gerado em `android/app/build/outputs/apk/release/`.
+
+## 🗺 Próximos passos
+
+- [ ] Servidor com contas, para conversar com outras pessoas
+- [ ] Ver publicações e anotações de outros usuários
+- [ ] Ligações
+
+---
+
+<div align="center">
+<sub>Feito pela <a href="https://byb.dev.br">byb</a></sub>
+</div>

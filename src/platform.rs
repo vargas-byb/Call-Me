@@ -39,7 +39,7 @@ pub enum ImeEvent {
 
 /// Abre/fecha o teclado virtual do Android conforme há um campo de texto em foco,
 /// e recomeça a leitura do texto quando o foco muda de campo.
-pub fn sync_keyboard(want: bool, focus: Option<egui::Id>) {
+pub fn sync_keyboard(want: bool, focus: Option<egui::Id>, tapped: bool) {
     use std::sync::atomic::Ordering;
     let changed_focus = match LAST_FOCUS.lock() {
         Ok(mut g) => {
@@ -55,6 +55,9 @@ pub fn sync_keyboard(want: bool, focus: Option<egui::Id>) {
             .iter()
             .any(|id| focus == Some(egui::Id::NULL.with(id)));
         set_keyboard(want, password);
+    } else if want && tapped {
+        // A pessoa pode ter baixado o teclado; tocar no campo abre de novo.
+        reshow_keyboard();
     }
 }
 
@@ -74,6 +77,22 @@ fn set_keyboard(show: bool, password: bool) {
             app.hide_soft_input(true);
         }
     }
+}
+
+#[cfg(target_os = "android")]
+fn reshow_keyboard() {
+    if let Some(app) = android::app() {
+        app.show_soft_input(true);
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn reshow_keyboard() {}
+
+/// Manda o app para o fundo (botão voltar na tela inicial).
+pub fn minimize() {
+    #[cfg(target_os = "android")]
+    android::minimize();
 }
 
 #[cfg(target_os = "android")]
@@ -134,6 +153,12 @@ mod android {
     static PASSWORD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     static LAST_TEXT: Mutex<String> = Mutex::new(String::new());
 
+    /// Texto de reserva no teclado: sem ele, apagar um texto que já estava no
+    /// campo não gera mudança nenhuma. Termina em ". " para manter a maiúscula.
+    fn padding() -> String {
+        ". ".repeat(32)
+    }
+
     /// Zera o texto guardado pelo teclado e configura o tipo de campo.
     pub fn reset_ime(app: &AndroidApp, password: bool) {
         PASSWORD.store(password, std::sync::atomic::Ordering::Relaxed);
@@ -150,13 +175,15 @@ mod android {
             TextInputAction::Unspecified,
             ImeOptions::empty(),
         );
+        let text = padding();
+        let end = text.len();
         app.set_text_input_state(TextInputState {
-            text: String::new(),
-            selection: TextSpan { start: 0, end: 0 },
+            text: text.clone(),
+            selection: TextSpan { start: end, end },
             compose_region: None,
         });
         if let Ok(mut g) = LAST_TEXT.lock() {
-            g.clear();
+            *g = text;
         }
     }
 
@@ -167,6 +194,11 @@ mod android {
             return Vec::new();
         };
         if state.text == *last {
+            return Vec::new();
+        }
+        if state.text.is_empty() {
+            drop(last);
+            reset_ime(app);
             return Vec::new();
         }
         let old: Vec<char> = last.chars().collect();
@@ -192,9 +224,10 @@ mod android {
         if !added.is_empty() {
             out.push(ImeEvent::Text(added));
         }
+        let running_out = new.len() < 16;
         *last = state.text;
         drop(last);
-        if saw_enter {
+        if saw_enter || running_out {
             reset_ime(app, PASSWORD.load(std::sync::atomic::Ordering::Relaxed));
         }
         out
@@ -215,6 +248,16 @@ mod android {
             return Err("erro ao chamar o Android".into());
         }
         res.map_err(|e| e.to_string())
+    }
+
+    pub fn minimize() {
+        let res = with_activity(|env, activity| {
+            env.call_method(activity, "moveTaskToBack", "(Z)Z", &[JValue::Bool(1)])
+                .map(|_| ())
+        });
+        if let Err(e) = res {
+            log::warn!("{e}");
+        }
     }
 
     pub fn request_pick(mode: PickMode, square: bool) -> Result<(), String> {

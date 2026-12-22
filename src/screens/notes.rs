@@ -7,6 +7,7 @@ use eframe::egui::{
 };
 
 use crate::{
+    anim,
     app::CallMeApp,
     data::{self, Note},
     net::{Job, Reply},
@@ -39,8 +40,8 @@ impl CallMeApp {
                             ui.label(RichText::new(e).color(theme::DANGER));
                         }
                         let me = self.store.me().username;
-                        for n in &self.store.notes {
-                            if note_card(ui, n, &me).clicked() {
+                        for (pos, n) in self.store.notes.iter().enumerate() {
+                            if anim::reveal(ui, self.entered, pos + 1, |ui| note_card(ui, n, &me)).clicked() {
                                 open = Some(n.clone());
                             }
                             ui.add_space(8.0);
@@ -52,7 +53,8 @@ impl CallMeApp {
             })
             .inner;
 
-        if theme::fab(ui, "fab_notes", area) {
+        let area = area.expand2(vec2(14.0, 0.0));
+        if !self.in_transition() && theme::fab(ui, "fab_notes", area, self.entered) {
             self.request(Job::NoteWrite, |api| api.post("/notes", serde_json::json!({})).map(Reply::NoteCreated));
         }
         if let Some(note) = open {
@@ -114,22 +116,14 @@ impl CallMeApp {
         let mut delete = false;
         let mut save = false;
         Panel::top("note_header")
+            .show_separator_line(false)
             .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(8, 8)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if theme::icon_button(ui, Icon::Back, 44.0, None, theme::TEXT).clicked() {
                         back = true;
                     }
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        ui.label(RichText::new("Anotação").size(18.0).strong());
-                        let sub = if can_edit {
-                            format!("por {} · você pode editar", note.owner)
-                        } else {
-                            format!("por {} · somente leitura", note.owner)
-                        };
-                        ui.label(RichText::new(sub).size(13.0).color(theme::MUTED));
-                    });
+                    // O botão de apagar é reservado primeiro para o texto não empurrá-lo.
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if is_owner && theme::icon_button(ui, Icon::Trash, 44.0, None, theme::TEXT).clicked() {
                             delete = true;
@@ -141,6 +135,16 @@ impl CallMeApp {
                                 save = true;
                             }
                         }
+                        ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.add(egui::Label::new(RichText::new("Anotação").size(18.0).strong()).truncate());
+                            let sub = if can_edit {
+                                format!("por {} · você pode editar", note.owner)
+                            } else {
+                                format!("por {} · somente leitura", note.owner)
+                            };
+                            ui.add(egui::Label::new(RichText::new(sub).size(13.0).color(theme::MUTED)).truncate());
+                        });
                     });
                 });
             });
@@ -192,14 +196,16 @@ impl CallMeApp {
                     for (i, e) in note.editors.iter().enumerate() {
                         ui.horizontal(|ui| {
                             theme::avatar(ui, e, None, 32.0);
-                            ui.label(RichText::new(format!("@{e}")).size(17.0));
-                            if is_owner {
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if theme::icon_button(ui, Icon::Close, 36.0, None, theme::MUTED).clicked() {
-                                        remove_editor = Some(i);
-                                    }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if is_owner
+                                    && theme::icon_button(ui, Icon::Close, 36.0, None, theme::MUTED).clicked()
+                                {
+                                    remove_editor = Some(i);
+                                }
+                                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                    ui.add(egui::Label::new(RichText::new(format!("@{e}")).size(17.0)).truncate());
                                 });
-                            }
+                            });
                         });
                     }
                     if is_owner {
@@ -261,9 +267,11 @@ fn note_card(ui: &mut Ui, n: &Note, me: &str) -> egui::Response {
     let w = ui.available_width();
     let h = 112.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
-    let fill = if resp.is_pointer_button_down_on() { theme::SURFACE_HI } else { theme::SURFACE };
+    let down = resp.is_pointer_button_down_on();
+    let fill = if down { theme::SURFACE_HI } else { theme::SURFACE };
+    let k = anim::press(ui.ctx(), resp.id, down);
     ui.painter().rect(
-        rect,
+        anim::shrink(rect, k),
         CornerRadius::same(18),
         fill,
         Stroke::new(1.0, theme::SURFACE_HI),

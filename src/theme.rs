@@ -5,6 +5,8 @@ use eframe::egui::{
     Rect, Response, RichText, Sense, Stroke, StrokeKind, TextFormat, TextStyle, Ui, pos2, vec2,
 };
 
+use crate::anim;
+
 // Paleta estritamente preto e branco (tons de cinza no meio).
 pub const BG: Color32 = Color32::BLACK;
 pub const SURFACE: Color32 = Color32::from_rgb(16, 16, 16);
@@ -148,23 +150,17 @@ pub fn pill_button_colored(
 ) -> Response {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), sense);
-    let mut bg = fill;
-    if !enabled {
-        bg = SURFACE_HI;
-    } else if resp.is_pointer_button_down_on() {
-        bg = bg.gamma_multiply(0.75);
-    } else if resp.hovered() {
-        bg = bg.gamma_multiply(0.9);
+    let down = enabled && resp.is_pointer_button_down_on();
+    let k = anim::press(ui.ctx(), resp.id, down);
+    // O botão muda de cor suavemente quando é habilitado.
+    let on = ui.ctx().animate_bool_with_time(resp.id.with("on"), enabled, 0.2);
+    let mut bg = SURFACE_HI.lerp_to_gamma(fill, on);
+    if down {
+        bg = bg.gamma_multiply(0.8);
     }
-    ui.painter().rect_filled(rect, radius(height), bg);
-    let fg = if enabled { fg } else { MUTED };
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(17.0),
-        fg,
-    );
+    ui.painter().rect_filled(anim::shrink(rect, k), radius(height), bg);
+    let fg = MUTED.lerp_to_gamma(fg, on);
+    paint_text_fit(ui, rect.center(), label, 17.0 * k, fg, width - 16.0);
     resp
 }
 
@@ -175,15 +171,10 @@ pub fn pill_button_outline(ui: &mut Ui, label: &str, width: f32, height: f32, se
     } else {
         (SURFACE_HI, Stroke::new(1.0, BORDER), TEXT)
     };
+    let k = anim::press(ui.ctx(), resp.id, resp.is_pointer_button_down_on());
     ui.painter()
-        .rect(rect, radius(height), fill, stroke, StrokeKind::Inside);
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(15.0),
-        fg,
-    );
+        .rect(anim::shrink(rect, k), radius(height), fill, stroke, StrokeKind::Inside);
+    paint_text_fit(ui, rect.center(), label, 15.0 * k, fg, width - 8.0);
     resp
 }
 
@@ -362,42 +353,49 @@ pub fn paint_icon(ui: &Ui, icon: Icon, center: Pos2, size: f32, color: Color32) 
 /// Botão redondo com ícone (voltar, fechar, enviar…).
 pub fn icon_button(ui: &mut Ui, icon: Icon, diameter: f32, fill: Option<Color32>, color: Color32) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(diameter, diameter), Sense::click());
+    let k = anim::press(ui.ctx(), resp.id, resp.is_pointer_button_down_on());
+    let k = k * k * k; // botões pequenos precisam encolher mais para se notar
     if let Some(mut f) = fill {
         if resp.is_pointer_button_down_on() {
             f = f.gamma_multiply(0.75);
         }
-        ui.painter().circle_filled(rect.center(), diameter / 2.0, f);
+        ui.painter().circle_filled(rect.center(), diameter / 2.0 * k, f);
     } else if resp.is_pointer_button_down_on() {
         ui.painter()
             .circle_filled(rect.center(), diameter / 2.0, SURFACE_HI);
     }
-    paint_icon(ui, icon, rect.center(), diameter * 0.38, color);
+    paint_icon(ui, icon, rect.center(), diameter * 0.38 * k, color);
     resp
 }
 
 /// Botão flutuante "+" no canto inferior direito da área de conteúdo.
-pub fn fab(ui: &mut Ui, id: &str, area: Rect) -> bool {
+pub fn fab(ui: &mut Ui, id: &str, area: Rect, since: f64) -> bool {
     let d = 60.0;
     let pos = area.right_bottom() - vec2(d + 18.0, d + 18.0);
     let mut clicked = false;
     egui::Area::new(Id::NULL.with(id))
         .fixed_pos(pos)
-        .order(egui::Order::Foreground)
+        .order(egui::Order::Middle)
+        .fade_in(false)
         .show(ui.ctx(), |ui| {
             let (rect, resp) = ui.allocate_exact_size(vec2(d, d), Sense::click());
-            let fill = if resp.is_pointer_button_down_on() { Color32::from_gray(200) } else { Color32::WHITE };
-            ui.painter().rect(
-                rect.translate(vec2(0.0, 2.0)),
-                CornerRadius::same(18),
-                Color32::from_black_alpha(0),
-                Stroke::new(1.0, Color32::from_gray(60)),
-                StrokeKind::Outside,
-            );
-            ui.painter().rect_filled(rect, CornerRadius::same(18), fill);
-            paint_icon(ui, Icon::Plus, rect.center(), d * 0.38, Color32::BLACK);
+            let down = resp.is_pointer_button_down_on();
+            // Surge com efeito de mola logo depois de a tela aparecer.
+            let grow = anim::spring(anim::progress(ui.ctx(), since + 0.12, 0.6));
+            let k = grow * anim::press(ui.ctx(), resp.id, down);
+            let fill = if down { Color32::from_gray(200) } else { Color32::WHITE };
+            let r = anim::shrink(rect, k);
+            ui.painter().rect_filled(r, CornerRadius::same((18.0 * k.min(1.0)) as u8), fill);
+            paint_icon(ui, Icon::Plus, r.center(), d * 0.38 * k, Color32::BLACK);
             clicked = resp.clicked();
         });
     clicked
+}
+
+/// Entrada de diálogo: cresce com efeito de mola.
+pub fn pop_in(ctx: &egui::Context, layer: egui::LayerId, rect: Rect, since: f64) {
+    let k = 0.8 + 0.2 * anim::spring(anim::progress(ctx, since, 0.5));
+    ctx.set_transform_layer(layer, anim::scale_about(rect.center(), k));
 }
 
 // ------------------------------------------------------------------ avatar --
@@ -473,6 +471,21 @@ pub fn paint_text_clipped(ui: &Ui, pos: Pos2, text: &str, font: FontId, color: C
     job.wrap.overflow_character = Some('…');
     let galley = ui.painter().layout_job(job);
     ui.painter().galley(pos, galley, color);
+}
+
+/// Texto centralizado que diminui a fonte até caber em `max_w`.
+pub fn paint_text_fit(ui: &Ui, center: Pos2, text: &str, size: f32, color: Color32, max_w: f32) {
+    let mut font = size;
+    let mut galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), FontId::proportional(font), color);
+    if galley.size().x > max_w && max_w > 0.0 {
+        font = (font * max_w / galley.size().x).max(8.0).floor();
+        galley = ui
+            .painter()
+            .layout_no_wrap(text.to_string(), FontId::proportional(font), color);
+    }
+    ui.painter().galley(center - galley.size() / 2.0, galley, color);
 }
 
 pub fn muted(text: impl Into<String>) -> RichText {

@@ -6,6 +6,7 @@ use eframe::egui::{
 };
 
 use crate::{
+    anim,
     app::{CallMeApp, PickFor},
     data::{self, Post},
     net::{Job, Reply},
@@ -54,7 +55,11 @@ impl CallMeApp {
                                 _ => None,
                             };
                             let loading = post.media.as_deref().is_some_and(|id| self.is_downloading(id));
-                            if let Some(a) = post_card(ui, i, &post, &me, avatar.as_deref(), image.as_deref(), loading) {
+                            let liked = self.media.liked_at.filter(|l| l.0 == post.id).map(|l| l.1);
+                            let a = anim::reveal(ui, self.entered, i + 1, |ui| {
+                                post_card(ui, i, &post, &me, avatar.as_deref(), image.as_deref(), loading, liked)
+                            });
+                            if let Some(a) = a {
                                 action = Some(a);
                             }
                         }
@@ -65,7 +70,7 @@ impl CallMeApp {
             })
             .inner;
 
-        if theme::fab(ui, "fab_media", area) {
+        if !self.in_transition() && theme::fab(ui, "fab_media", area, self.entered) {
             self.media.composing = true;
             self.media.title.clear();
             self.media.caption.clear();
@@ -80,6 +85,8 @@ impl CallMeApp {
                     p.liked = !p.liked;
                     p.likes = if p.liked { p.likes + 1 } else { p.likes.saturating_sub(1) };
                     let (id, liked) = (p.id, p.liked);
+                    self.media.liked_at = liked.then(|| (id, anim::now(ui.ctx())));
+                    ui.ctx().request_repaint();
                     self.request(Job::Publish, move |api| {
                         api.post::<serde_json::Value>(&format!("/posts/{id}/like"), serde_json::json!({ "liked": liked }))
                             .map(|_| Reply::Changed)
@@ -116,18 +123,21 @@ impl CallMeApp {
         let mut publish = false;
 
         Panel::top("compose_header")
+            .show_separator_line(false)
             .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(8, 8)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if theme::icon_button(ui, Icon::Close, 44.0, None, theme::TEXT).clicked() {
                         cancel = true;
                     }
-                    ui.label(RichText::new("Nova publicação").size(19.0).strong());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(6.0);
                         if theme::pill_button(ui, if busy { "Enviando" } else { "Publicar" }, 104.0, 40.0, can_publish).clicked() {
                             publish = true;
                         }
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.add(egui::Label::new(RichText::new("Nova publicação").size(19.0).strong()).truncate());
+                        });
                     });
                 });
             });
@@ -184,7 +194,7 @@ impl CallMeApp {
             }
         }
         if cancel {
-            self.go_back();
+            self.close_compose();
         }
         if publish && can_publish {
             let title = self.media.title.trim().to_string();
@@ -261,6 +271,7 @@ fn post_card(
     avatar: Option<&str>,
     image: Option<&str>,
     loading: bool,
+    liked_at: Option<f64>,
 ) -> Option<PostAction> {
     let mut action = None;
     let mine = post.author == me;
@@ -271,7 +282,10 @@ fn post_card(
                 let col_w = ui.available_width();
                 ui.set_width(col_w);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&post.author_name).strong().size(17.0));
+                    ui.scope(|ui| {
+                        ui.set_max_width((col_w - 130.0).max(60.0));
+                        ui.add(egui::Label::new(RichText::new(&post.author_name).strong().size(17.0)).truncate());
+                    });
                     ui.label(theme::muted(format!("· {}", data::time_ago(post.ts))).size(14.0));
                     if mine {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -300,7 +314,22 @@ fn post_card(
                     (Icon::Heart, theme::MUTED)
                 };
                 let (rect, resp) = ui.allocate_exact_size(vec2(84.0, 36.0), Sense::click());
-                theme::paint_icon(ui, icon, rect.left_center() + vec2(14.0, 0.0), 22.0, color);
+                let t = liked_at.map_or(1.0, |s| anim::progress(ui.ctx(), s, 0.7));
+                let heart = rect.left_center() + vec2(14.0, 0.0);
+                if t < 1.0 {
+                    // Explosão de pontinhos ao curtir.
+                    for n in 0..8 {
+                        let a = n as f32 / 8.0 * std::f32::consts::TAU;
+                        let d = 10.0 + 16.0 * anim::ease(t);
+                        ui.painter().circle_filled(
+                            heart + vec2(a.cos(), a.sin()) * d,
+                            2.2 * (1.0 - t),
+                            theme::ACCENT,
+                        );
+                    }
+                }
+                let size = 22.0 * if t < 1.0 { 0.4 + 0.6 * anim::spring(t) } else { 1.0 };
+                theme::paint_icon(ui, icon, heart, size, color);
                 ui.painter().text(
                     rect.left_center() + vec2(34.0, 0.0),
                     Align2::LEFT_CENTER,

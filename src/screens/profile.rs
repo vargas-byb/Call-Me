@@ -6,8 +6,8 @@ use eframe::egui::{
 };
 
 use crate::{
+    anim,
     app::{CallMeApp, PickFor},
-    data,
     net::{Job, Reply},
     platform::{self, PickMode},
     theme::{self, Icon},
@@ -33,7 +33,7 @@ impl CallMeApp {
                     let photo = profile.photo.as_deref().and_then(|id| self.media_file(id, false));
 
                     // Cartão do perfil
-                    let r = Frame::new()
+                    let r = anim::reveal(ui, self.entered, 1, |ui| Frame::new()
                         .fill(theme::SURFACE)
                         .corner_radius(CornerRadius::same(20))
                         .inner_margin(Margin::symmetric(16, 16))
@@ -42,7 +42,7 @@ impl CallMeApp {
                             ui.horizontal(|ui| {
                                 theme::avatar(ui, &profile.name, photo.as_deref(), 72.0);
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new(&profile.name).size(22.0).strong());
+                                    ui.add(egui::Label::new(RichText::new(&profile.name).size(22.0).strong()).truncate());
                                     ui.label(theme::muted(format!("@{}", profile.username)));
                                     let bio = if profile.bio.trim().is_empty() {
                                         "Adicione uma bio".to_string()
@@ -54,13 +54,13 @@ impl CallMeApp {
                             });
                         })
                         .response
-                        .interact(Sense::click());
+                        .interact(Sense::click()));
                     if r.clicked() {
                         edit = true;
                     }
 
                     ui.add_space(14.0);
-                    if settings_row(ui, Icon::Person, "Editar perfil", "Foto, nome e bio").clicked() {
+                    if anim::reveal(ui, self.entered, 2, |ui| settings_row(ui, Icon::Person, "Editar perfil", "Foto, nome e bio")).clicked() {
                         edit = true;
                     }
 
@@ -75,28 +75,36 @@ impl CallMeApp {
                             ui.set_width(ui.available_width());
                             ui.label(RichText::new("Tamanho do texto").size(17.0).strong());
                             ui.add_space(6.0);
-                            ui.horizontal(|ui| {
-                                let w = (ui.available_width() - 3.0 * ui.spacing().item_spacing.x) / 4.0;
-                                for (label, value) in SCALES {
-                                    let sel = (self.store.scale() - value).abs() < 0.01;
-                                    if theme::pill_button_outline(ui, label, w, 40.0, sel).clicked() {
-                                        new_scale = Some(value);
+                            // Em telas estreitas os botões ficam em duas linhas.
+                            let per_row = if ui.available_width() < 300.0 { 2 } else { 4 };
+                            let gap = ui.spacing().item_spacing.x;
+                            let w = (ui.available_width() - (per_row - 1) as f32 * gap) / per_row as f32;
+                            for row in SCALES.chunks(per_row) {
+                                ui.horizontal(|ui| {
+                                    for &(label, value) in row {
+                                        let sel = (self.store.scale() - value).abs() < 0.01;
+                                        if theme::pill_button_outline(ui, label, w, 40.0, sel).clicked() {
+                                            new_scale = Some(value);
+                                        }
                                     }
-                                }
-                            });
+                                });
+                            }
                         });
 
                     ui.add_space(10.0);
-                    if settings_row(ui, Icon::Info, "Sobre o Call-Me", &format!("Versão {}", env!("CARGO_PKG_VERSION"))).clicked() {
-                        // apenas informativo
-                    }
+                    let version = option_env!("CALL_ME_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+                    anim::reveal(ui, self.entered, 4, |ui| {
+                        settings_row(ui, Icon::Info, "Sobre o Call-Me", &format!("Versão {version}"))
+                    });
                     ui.add_space(6.0);
                     if settings_row(ui, Icon::Logout, "Sair da conta", "Limpa os dados deste aparelho").clicked() {
                         self.me.confirm_logout = true;
+                        self.me.dialog_since = anim::now(ui.ctx());
                     }
                     ui.add_space(6.0);
                     if settings_row_color(ui, Icon::Trash, "Apagar minha conta", "Remove tudo do servidor", theme::DANGER).clicked() {
                         self.me.confirm_delete = true;
+                        self.me.dialog_since = anim::now(ui.ctx());
                         self.me.password.clear();
                         self.me.status = None;
                     }
@@ -126,30 +134,36 @@ impl CallMeApp {
         let busy = self.is_busy(Job::Account);
         let mut yes = false;
         let mut no = false;
-        Modal::new(egui::Id::NULL.with("account")).show(ui.ctx(), |ui| {
-            ui.set_width(300.0);
+        let width = (ui.ctx().content_rect().width() - 64.0).min(300.0);
+        let modal = Modal::new(egui::Id::NULL.with("account")).show(ui.ctx(), |ui| {
+            ui.set_width(width);
             let title = if deleting { "Apagar a conta?" } else { "Sair da conta?" };
             ui.label(RichText::new(title).size(22.0).strong());
             ui.add_space(6.0);
             if deleting {
                 ui.label(theme::muted("Suas mensagens, publicações e anotações serão apagadas para todos. Digite sua senha."));
-                theme::pill_field(ui, "delete_password", &mut self.me.password, "Senha", 300.0, 50.0, 100, true);
+                theme::pill_field(ui, "delete_password", &mut self.me.password, "Senha", width, 50.0, 100, true);
                 if let Some(e) = &self.me.status {
                     ui.label(RichText::new(e).color(theme::DANGER));
                 }
             }
             ui.add_space(10.0);
+            let bw = (width - ui.spacing().item_spacing.x) / 2.0;
             ui.horizontal(|ui| {
-                if theme::pill_button_colored(ui, "Cancelar", 142.0, 46.0, true, theme::SURFACE_HI, theme::TEXT).clicked() {
+                if theme::pill_button_colored(ui, "Cancelar", bw, 46.0, true, theme::SURFACE_HI, theme::TEXT).clicked() {
                     no = true;
                 }
                 let ready = !deleting || (!busy && !self.me.password.is_empty());
                 let label = if deleting { "Apagar" } else { "Sair" };
-                if theme::pill_button(ui, label, 142.0, 46.0, ready).clicked() {
+                if theme::pill_button(ui, label, bw, 46.0, ready).clicked() {
                     yes = true;
                 }
             });
         });
+        theme::pop_in(ui.ctx(), modal.response.layer_id, modal.response.rect, self.me.dialog_since);
+        if modal.backdrop_response.clicked() {
+            no = true;
+        }
         if no {
             self.me.confirm_delete = false;
             self.me.confirm_logout = false;
@@ -173,18 +187,21 @@ impl CallMeApp {
         let mut back = false;
         let mut save = false;
         Panel::top("edit_header")
+            .show_separator_line(false)
             .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(8, 8)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if theme::icon_button(ui, Icon::Back, 44.0, None, theme::TEXT).clicked() {
                         back = true;
                     }
-                    ui.label(RichText::new("Editar perfil").size(19.0).strong());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(6.0);
                         if theme::pill_button(ui, "Salvar", 96.0, 40.0, name_ok).clicked() {
                             save = true;
                         }
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.add(egui::Label::new(RichText::new("Editar perfil").size(19.0).strong()).truncate());
+                        });
                     });
                 });
             });
@@ -238,11 +255,7 @@ impl CallMeApp {
                 api.put("/me", body).map(Reply::Profile)
             });
         } else if back {
-            // Descarta foto nova que não foi salva.
-            if let Some(p) = self.me.new_photo.take() {
-                data::remove_media_file(&p);
-            }
-            self.me.editing = false;
+            self.close_profile_editor();
         }
     }
 }
@@ -259,8 +272,10 @@ fn settings_row_color(
     color: egui::Color32,
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::click());
-    let fill = if resp.is_pointer_button_down_on() { theme::SURFACE_HI } else { theme::SURFACE };
-    ui.painter().rect_filled(rect, CornerRadius::same(18), fill);
+    let down = resp.is_pointer_button_down_on();
+    let fill = if down { theme::SURFACE_HI } else { theme::SURFACE };
+    let k = anim::press(ui.ctx(), resp.id, down);
+    ui.painter().rect_filled(anim::shrink(rect, k), CornerRadius::same(18), fill);
     theme::paint_icon(
         ui,
         icon,
