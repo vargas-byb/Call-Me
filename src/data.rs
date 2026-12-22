@@ -1,4 +1,4 @@
-//! Modelos de dados e armazenamento local (JSON no diretório do app).
+//! Modelos de dados e cópia local (JSON no diretório do app) do que veio do servidor.
 
 use std::{
     fs,
@@ -9,15 +9,25 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Default)]
-pub struct Profile {
+pub struct User {
+    pub username: String,
     pub name: String,
+    #[serde(default)]
     pub bio: String,
-    /// Caminho absoluto da foto de perfil (já recortada e reduzida).
+    /// Identificador da foto no servidor.
+    #[serde(default)]
     pub photo: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
+pub struct Session {
+    pub token: String,
+    pub me: User,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Message {
+    pub id: i64,
     pub from_me: bool,
     pub text: String,
     pub ts: i64,
@@ -25,30 +35,20 @@ pub struct Message {
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Chat {
-    pub id: u64,
-    pub name: String,
+    pub peer: User,
     pub messages: Vec<Message>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
-pub enum MediaKind {
-    Image,
-    Video,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-pub struct MediaRef {
-    pub path: String,
-    pub kind: MediaKind,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Post {
-    pub id: u64,
+    pub id: i64,
     pub author: String,
+    pub author_name: String,
+    pub author_photo: Option<String>,
     pub title: String,
     pub caption: String,
-    pub media: Option<MediaRef>,
+    pub media: Option<String>,
+    pub video: bool,
     pub likes: u32,
     pub liked: bool,
     pub ts: i64,
@@ -56,35 +56,34 @@ pub struct Post {
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 pub struct Note {
-    pub id: u64,
+    pub id: i64,
     pub owner: String,
     pub title: String,
     pub body: String,
     /// Pessoas, além do dono, que também podem editar.
     pub editors: Vec<String>,
+    pub version: i64,
     pub ts: i64,
 }
 
 impl Note {
-    /// Todos podem ler; só o dono e os editores adicionados podem alterar.
-    pub fn can_edit(&self, who: &str) -> bool {
-        same_name(&self.owner, who) || self.editors.iter().any(|e| same_name(e, who))
+    /// Só para a interface: quem decide de verdade é o servidor.
+    pub fn can_edit(&self, username: &str) -> bool {
+        self.owner == username || self.editors.iter().any(|e| e == username)
     }
-}
-
-pub fn same_name(a: &str, b: &str) -> bool {
-    a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Store {
-    pub profile: Option<Profile>,
+    pub server: String,
+    pub session: Option<Session>,
     pub chats: Vec<Chat>,
+    /// Última mensagem já recebida pela sincronização.
+    pub last_message: i64,
     pub posts: Vec<Post>,
     pub notes: Vec<Note>,
     pub text_scale: f32,
-    pub next_id: u64,
 }
 
 impl Store {
@@ -96,42 +95,41 @@ impl Store {
         }
     }
 
-    pub fn new_id(&mut self) -> u64 {
-        self.next_id += 1;
-        self.next_id
+    pub fn me(&self) -> User {
+        self.session.as_ref().map(|s| s.me.clone()).unwrap_or_default()
     }
 
-    pub fn me(&self) -> &str {
-        self.profile.as_ref().map(|p| p.name.as_str()).unwrap_or("")
+    /// Posição da conversa com `peer`, criando-a se ainda não existir.
+    pub fn chat_with(&mut self, peer: &User) -> usize {
+        if let Some(i) = self.chats.iter().position(|c| c.peer.username == peer.username) {
+            self.chats[i].peer = peer.clone();
+            i
+        } else {
+            self.chats.push(Chat { peer: peer.clone(), messages: Vec::new() });
+            self.chats.len() - 1
+        }
     }
 
     fn file(dir: &Path) -> PathBuf {
-        dir.join("call_me.json")
+        dir.join("call_me_v2.json")
     }
 
     pub fn load(dir: &Path) -> Store {
-        let path = Self::file(dir);
-        match fs::read_to_string(&path) {
-            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
-                log::error!("dados corrompidos ({e}); guardando cópia e recomeçando");
-                let _ = fs::rename(&path, dir.join("call_me.json.bad"));
-                Store::default()
-            }),
-            Err(_) => Store::default(),
-        }
+        fs::read_to_string(Self::file(dir))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
     }
 
     pub fn save(&self, dir: &Path) {
         let _ = fs::create_dir_all(dir);
-        let path = Self::file(dir);
-        let tmp = dir.join("call_me.json.tmp");
-        match serde_json::to_string(self) {
-            Ok(text) => {
-                if fs::write(&tmp, text).and_then(|_| fs::rename(&tmp, &path)).is_err() {
-                    log::error!("não foi possível salvar os dados");
-                }
-            }
-            Err(e) => log::error!("falha ao serializar: {e}"),
+        let tmp = dir.join("call_me_v2.json.tmp");
+        let saved = serde_json::to_string(self)
+            .map_err(std::io::Error::other)
+            .and_then(|t| fs::write(&tmp, t))
+            .and_then(|_| fs::rename(&tmp, Self::file(dir)));
+        if let Err(e) = saved {
+            log::error!("não foi possível salvar os dados: {e}");
         }
     }
 }

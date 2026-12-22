@@ -1,6 +1,6 @@
 mod calls;
 mod chats;
+mod login;
 mod media;
-mod name;
 mod notes;
 mod profile;

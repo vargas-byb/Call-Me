@@ -9,20 +9,21 @@ use crate::{
     anim,
     app::CallMeApp,
     data::{self, Chat, Message},
+    net::{Job, Reply},
     theme::{self, Icon},
 };
 
 impl CallMeApp {
     pub fn ui_chats(&mut self, ui: &mut Ui) {
-        if let Some(id) = self.chat.open {
-            if self.store.chats.iter().any(|c| c.id == id) {
-                self.ui_chat_view(ui, id);
+        if let Some(peer) = self.chat.open.clone() {
+            if let Some(i) = self.store.chats.iter().position(|c| c.peer.username == peer) {
+                self.ui_chat_view(ui, i);
                 return;
             }
             self.chat.open = None;
         }
 
-        let title = format!("Olá, {}", self.store.me());
+        let title = format!("Olá, {}", self.store.me().name);
         self.header(ui, &title);
 
         let mut open = None;
@@ -47,9 +48,11 @@ impl CallMeApp {
                             )
                         });
                         for (pos, i) in order.into_iter().enumerate() {
+                            let photo = self.store.chats[i].peer.photo.clone();
+                            let photo = photo.and_then(|id| self.media_file(&id, false));
                             let chat = &self.store.chats[i];
-                            if anim::reveal(ui, self.entered, pos + 1, |ui| chat_row(ui, chat)).clicked() {
-                                open = Some(chat.id);
+                            if anim::reveal(ui, self.entered, pos + 1, |ui| chat_row(ui, chat, photo.as_deref())).clicked() {
+                                open = Some(chat.peer.username.clone());
                             }
                         }
                         ui.add_space(90.0);
@@ -63,9 +66,10 @@ impl CallMeApp {
             self.chat.new_dialog = true;
             self.chat.dialog_since = anim::now(ui.ctx());
             self.chat.new_name.clear();
+            self.chat.error = None;
         }
-        if let Some(id) = open {
-            self.chat.open = Some(id);
+        if let Some(peer) = open {
+            self.chat.open = Some(peer);
             self.chat.draft.clear();
         }
         self.new_chat_dialog(ui);
@@ -82,13 +86,19 @@ impl CallMeApp {
             ui.set_width(width);
             ui.label(RichText::new("Nova conversa").size(22.0).strong());
             ui.add_space(6.0);
-            ui.label(theme::muted("Com quem você quer conversar?"));
+            ui.label(theme::muted("Qual o usuário da pessoa?"));
             ui.add_space(8.0);
-            let r = theme::pill_input(ui, "new_chat_name", &mut self.chat.new_name, "Nome do contato", width, 50.0, 30);
+            let r = theme::pill_input(ui, "new_chat_name", &mut self.chat.new_name, "Usuário", width, 50.0, 21);
+            if ui.memory(|m| m.focused().is_none()) {
+                r.request_focus();
+            }
             if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 create = true;
             } else if anim::progress(ui.ctx(), self.chat.dialog_since, 0.3) < 1.0 {
                 r.request_focus();
+            }
+            if let Some(e) = &self.chat.error {
+                ui.label(RichText::new(e).color(theme::DANGER));
             }
             ui.add_space(8.0);
             let bw = (width - ui.spacing().item_spacing.x) / 2.0;
@@ -110,26 +120,26 @@ impl CallMeApp {
         if cancel {
             self.chat.new_dialog = false;
         }
-        if create && !self.chat.new_name.trim().is_empty() {
-            let id = self.store.new_id();
-            self.store.chats.push(Chat {
-                id,
-                name: self.chat.new_name.trim().to_string(),
-                messages: Vec::new(),
-            });
-            self.chat.new_dialog = false;
-            self.chat.open = Some(id);
-            self.chat.draft.clear();
-            self.mark_dirty();
+        if create {
+            // Só letras, números, ponto e _ entram no endereço do pedido.
+            let user: String = self
+                .chat
+                .new_name
+                .to_lowercase()
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_')
+                .collect();
+            if !user.is_empty() {
+                self.chat.error = None;
+                self.request(Job::Contact, move |api| api.get(&format!("/users?q={user}")).map(Reply::Contact));
+            }
         }
     }
 
-    fn ui_chat_view(&mut self, ui: &mut Ui, id: u64) {
-        let Some(idx) = self.store.chats.iter().position(|c| c.id == id) else {
-            self.chat.open = None;
-            return;
-        };
-        let name = self.store.chats[idx].name.clone();
+    fn ui_chat_view(&mut self, ui: &mut Ui, idx: usize) {
+        let peer = self.store.chats[idx].peer.clone();
+        let photo = peer.photo.as_deref().and_then(|id| self.media_file(id, false));
+        let sending = self.is_busy(Job::Send);
 
         let mut back = false;
         Panel::top("chat_header")
@@ -140,8 +150,8 @@ impl CallMeApp {
                     if theme::icon_button(ui, Icon::Back, 44.0, None, theme::TEXT).clicked() {
                         back = true;
                     }
-                    theme::avatar(ui, &name, None, 40.0);
-                    ui.add(egui::Label::new(RichText::new(&name).size(19.0).strong()).truncate());
+                    theme::avatar(ui, &peer.name, photo.as_deref(), 40.0);
+                    ui.add(egui::Label::new(RichText::new(&peer.name).size(19.0).strong()).truncate());
                 });
                 let r = ui.max_rect();
                 ui.painter().hline(
@@ -156,11 +166,14 @@ impl CallMeApp {
             .show_separator_line(false)
             .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(10, 8)))
             .show(ui, |ui| {
+                if let Some(e) = &self.chat.error {
+                    ui.label(RichText::new(e).size(13.0).color(theme::DANGER));
+                }
                 ui.horizontal(|ui| {
                     let w = ui.available_width() - 48.0 - ui.spacing().item_spacing.x;
                     let r = theme::pill_input(ui, "chat_draft", &mut self.chat.draft, "Mensagem", w, 48.0, 2000);
                     let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                    let can = !self.chat.draft.trim().is_empty();
+                    let can = !sending && !self.chat.draft.trim().is_empty();
                     let fill = if can { theme::ACCENT } else { theme::SURFACE_HI };
                     let fg = if can { theme::ON_ACCENT } else { theme::MUTED };
                     let clicked = theme::icon_button(ui, Icon::Send, 48.0, Some(fill), fg).clicked();
@@ -179,11 +192,6 @@ impl CallMeApp {
                     ui.add_space(30.0);
                     ui.vertical_centered(|ui| {
                         ui.label(theme::muted("Escreva a primeira mensagem."));
-                        ui.label(
-                            RichText::new("As mensagens ficam salvas só neste aparelho por enquanto.")
-                                .size(13.0)
-                                .color(theme::MUTED),
-                        );
                     });
                 }
                 ScrollArea::vertical()
@@ -192,7 +200,7 @@ impl CallMeApp {
                     .show(ui, |ui| {
                         ui.add_space(8.0);
                         let count = chat.messages.len();
-                        let sent = self.chat.sent.filter(|s| s.0 == id).map(|s| s.1);
+                        let sent = self.chat.sent.as_ref().filter(|s| s.0 == peer.username).map(|s| s.1);
                         for (i, m) in chat.messages.iter().enumerate() {
                             // A mensagem recém-enviada "salta" para o lugar.
                             let pop = sent.filter(|_| i + 1 == count);
@@ -209,15 +217,13 @@ impl CallMeApp {
             });
 
         if send {
-            let text = std::mem::take(&mut self.chat.draft).trim().to_string();
-            self.store.chats[idx].messages.push(Message {
-                from_me: true,
-                text,
-                ts: data::now(),
+            // O rascunho só some quando o servidor confirma o envio.
+            let text = self.chat.draft.trim().to_string();
+            let to = peer.username.clone();
+            self.request(Job::Send, move |api| {
+                api.post::<serde_json::Value>("/messages", serde_json::json!({ "to": to, "text": text }))
+                    .map(|_| Reply::Sent)
             });
-            self.chat.sent = Some((id, anim::now(ui.ctx())));
-            self.mark_dirty();
-            ui.ctx().request_repaint();
         }
         if back {
             self.chat.open = None;
@@ -225,7 +231,7 @@ impl CallMeApp {
     }
 }
 
-fn chat_row(ui: &mut Ui, chat: &Chat) -> egui::Response {
+fn chat_row(ui: &mut Ui, chat: &Chat, photo: Option<&str>) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 74.0), Sense::click());
     let glow = ui
         .ctx()
@@ -235,7 +241,7 @@ fn chat_row(ui: &mut Ui, chat: &Chat) -> egui::Response {
             .rect_filled(rect, CornerRadius::ZERO, theme::SURFACE_HI.gamma_multiply(glow));
     }
     let av = egui::Rect::from_center_size(rect.left_center() + vec2(16.0 + 26.0, 0.0), vec2(52.0, 52.0));
-    theme::paint_avatar(ui, av, &chat.name, None);
+    theme::paint_avatar(ui, av, &chat.peer.name, photo);
 
     let x = av.right() + 14.0;
     let right = rect.right() - 16.0;
@@ -259,7 +265,7 @@ fn chat_row(ui: &mut Ui, chat: &Chat) -> egui::Response {
     theme::paint_text_clipped(
         ui,
         egui::pos2(x, rect.top() + 13.0),
-        &chat.name,
+        &chat.peer.name,
         FontId::proportional(18.0),
         theme::TEXT,
         right - x - tw - 10.0,

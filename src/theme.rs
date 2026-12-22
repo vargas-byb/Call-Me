@@ -76,6 +76,20 @@ pub fn pill_input(
     height: f32,
     limit: usize,
 ) -> Response {
+    pill_field(ui, id, text, hint, width, height, limit, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn pill_field(
+    ui: &mut Ui,
+    id: &str,
+    text: &mut String,
+    hint: &str,
+    width: f32,
+    height: f32,
+    limit: usize,
+    password: bool,
+) -> Response {
     let eid = Id::NULL.with(id);
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let focused = ui.memory(|m| m.has_focus(eid));
@@ -95,7 +109,8 @@ pub fn pill_input(
             .align(Align2::LEFT_CENTER)
             .desired_width(width)
             .min_size(vec2(width, height))
-            .char_limit(limit),
+            .char_limit(limit)
+            .password(password),
     )
 }
 

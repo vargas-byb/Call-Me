@@ -23,7 +23,7 @@
 |:---:|:---:|:---:|:---:|:---:|
 | <img src="docs/screens/conversas.png" width="160" alt="Lista de conversas"> | <img src="docs/screens/chat.png" width="160" alt="Chat"> | <img src="docs/screens/midias.png" width="160" alt="Feed de mídias"> | <img src="docs/screens/anotacoes.png" width="160" alt="Anotações"> | <img src="docs/screens/perfil.png" width="160" alt="Perfil"> |
 
-<sub>Capturas feitas na versão de desenvolvimento (computador), com dados de exemplo.</sub>
+<sub>Capturas feitas na versão de desenvolvimento (computador), com dados de exemplo (de uma versão anterior ao login).</sub>
 
 ## ✨ Recursos
 
@@ -38,7 +38,21 @@
 | 📐 **Tela adaptável** | Respeita barra de status, recorte da câmera, botões do sistema e teclado |
 
 > [!IMPORTANT]
-> Hoje tudo fica salvo **somente no aparelho**. As mensagens e publicações ainda não são enviadas a outras pessoas.
+> Conversas, mídias e anotações passam pelo servidor em `server/`. As mensagens **não** têm criptografia de ponta a ponta: quem administra o servidor consegue lê-las. Não há notificações com o app fechado.
+
+## ☁️ Servidor (Cloudflare)
+
+```
+cd server
+npm install
+npx wrangler login
+npm run db:remote                        # cria as tabelas
+npx wrangler secret put INVITE_CODE      # código exigido no cadastro
+npm run deploy
+```
+
+Para publicar em outra conta, crie antes o banco D1 e o KV e coloque os IDs em `wrangler.toml`.
+Testes locais: `npm run db:local && npm run dev`, depois `npm test`.
 
 ## 📥 Instalação
 

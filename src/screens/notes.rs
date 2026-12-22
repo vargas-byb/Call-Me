@@ -10,17 +10,15 @@ use crate::{
     anim,
     app::CallMeApp,
     data::{self, Note},
+    net::{Job, Reply},
     theme::{self, Icon},
 };
 
 impl CallMeApp {
     pub fn ui_notes(&mut self, ui: &mut Ui) {
-        if let Some(id) = self.notes.open {
-            if self.store.notes.iter().any(|n| n.id == id) {
-                self.ui_note_editor(ui, id);
-                return;
-            }
-            self.notes.open = None;
+        if self.notes.draft.is_some() {
+            self.ui_note_editor(ui);
+            return;
         }
 
         self.header(ui, "Anotações");
@@ -38,10 +36,13 @@ impl CallMeApp {
                     });
                 } else {
                     ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                        let me = self.store.me().to_string();
-                        for (pos, n) in self.store.notes.iter().rev().enumerate() {
+                        if let Some(e) = &self.notes.error {
+                            ui.label(RichText::new(e).color(theme::DANGER));
+                        }
+                        let me = self.store.me().username;
+                        for (pos, n) in self.store.notes.iter().enumerate() {
                             if anim::reveal(ui, self.entered, pos + 1, |ui| note_card(ui, n, &me)).clicked() {
-                                open = Some(n.id);
+                                open = Some(n.clone());
                             }
                             ui.add_space(8.0);
                         }
@@ -54,38 +55,66 @@ impl CallMeApp {
 
         let area = area.expand2(vec2(14.0, 0.0));
         if !self.in_transition() && theme::fab(ui, "fab_notes", area, self.entered) {
-            let id = self.store.new_id();
-            self.store.notes.push(Note {
-                id,
-                owner: self.store.me().to_string(),
-                title: String::new(),
-                body: String::new(),
-                editors: Vec::new(),
-                ts: data::now(),
-            });
-            self.notes.editor_input.clear();
-            open = Some(id);
-            self.mark_dirty();
+            self.request(Job::NoteWrite, |api| api.post("/notes", serde_json::json!({})).map(Reply::NoteCreated));
         }
-        if let Some(id) = open {
-            self.notes.open = Some(id);
+        if let Some(note) = open {
+            self.notes.draft = Some(note);
+            self.notes.changed = false;
+            self.notes.closing = false;
+            self.notes.error = None;
             self.notes.editor_input.clear();
         }
     }
 
-    fn ui_note_editor(&mut self, ui: &mut Ui, id: u64) {
-        let Some(idx) = self.store.notes.iter().position(|n| n.id == id) else {
-            self.notes.open = None;
-            return;
-        };
-        let me = self.store.me().to_string();
-        let original = self.store.notes[idx].clone();
+    /// Salva o que mudou e fecha; anotação em branco do próprio dono é apagada.
+    pub fn close_note(&mut self) {
+        let Some(note) = self.notes.draft.clone() else { return };
+        let me = self.store.me().username;
+        // Depois de um erro, o segundo "voltar" descarta o que não foi salvo.
+        if self.notes.error.is_some() {
+            self.notes.draft = None;
+            self.notes.error = None;
+            self.refresh_notes();
+        } else if note.owner == me && note.title.trim().is_empty() && note.body.trim().is_empty() && note.editors.is_empty() {
+            self.delete_note(note.id);
+            self.notes.draft = None;
+        } else if self.notes.changed {
+            self.notes.closing = true;
+            self.save_note();
+        } else {
+            self.notes.draft = None;
+        }
+    }
+
+    fn save_note(&mut self) {
+        let Some(n) = self.notes.draft.clone() else { return };
+        self.request(Job::NoteWrite, move |api| {
+            api.put(
+                &format!("/notes/{}", n.id),
+                serde_json::json!({ "title": n.title, "body": n.body, "version": n.version }),
+            )
+            .map(Reply::NoteSaved)
+        });
+    }
+
+    fn delete_note(&mut self, id: i64) {
+        self.request(Job::NoteWrite, move |api| {
+            api.delete::<serde_json::Value>(&format!("/notes/{id}"), serde_json::json!({}))
+                .map(|_| Reply::NoteDeleted(id))
+        });
+    }
+
+    fn ui_note_editor(&mut self, ui: &mut Ui) {
+        let Some(original) = self.notes.draft.clone() else { return };
+        let me = self.store.me().username;
         let mut note = original.clone();
         let can_edit = note.can_edit(&me);
-        let is_owner = data::same_name(&note.owner, &me);
+        let is_owner = note.owner == me;
+        let busy = self.is_busy(Job::NoteWrite);
 
         let mut back = false;
         let mut delete = false;
+        let mut save = false;
         Panel::top("note_header")
             .show_separator_line(false)
             .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(8, 8)))
@@ -98,6 +127,13 @@ impl CallMeApp {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if is_owner && theme::icon_button(ui, Icon::Trash, 44.0, None, theme::TEXT).clicked() {
                             delete = true;
+                        }
+                        if can_edit {
+                            let label = if busy { "Salvando" } else { "Salvar" };
+                            let ready = self.notes.changed && !busy;
+                            if theme::pill_button(ui, label, 96.0, 40.0, ready).clicked() {
+                                save = true;
+                            }
                         }
                         ui.with_layout(Layout::top_down(Align::Min), |ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
@@ -119,6 +155,10 @@ impl CallMeApp {
             .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(18, 12)))
             .show(ui, |ui| {
                 ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    if let Some(e) = &self.notes.error {
+                        ui.label(RichText::new(e).color(theme::DANGER));
+                        ui.label(theme::muted("Toque em voltar para descartar suas alterações."));
+                    }
                     if can_edit {
                         ui.add(
                             egui::TextEdit::singleline(&mut note.title)
@@ -163,7 +203,7 @@ impl CallMeApp {
                                     remove_editor = Some(i);
                                 }
                                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                    ui.add(egui::Label::new(RichText::new(e).size(17.0)).truncate());
+                                    ui.add(egui::Label::new(RichText::new(format!("@{e}")).size(17.0)).truncate());
                                 });
                             });
                         });
@@ -176,7 +216,7 @@ impl CallMeApp {
                                 ui,
                                 "editor_name",
                                 &mut self.notes.editor_input,
-                                "Nome",
+                                "Usuário",
                                 w - 100.0 - ui.spacing().item_spacing.x,
                                 46.0,
                                 30,
@@ -192,32 +232,31 @@ impl CallMeApp {
                 });
             });
 
-        if can_edit && note != original {
-            note.ts = data::now();
+        if can_edit && (note.title != original.title || note.body != original.body) {
+            self.notes.changed = true;
+            self.notes.error = None;
+            self.notes.draft = Some(note.clone());
         }
+        let id = note.id;
         if add_editor {
-            let n = self.notes.editor_input.trim().to_string();
-            if !n.is_empty()
-                && !data::same_name(&n, &note.owner)
-                && !note.editors.iter().any(|e| data::same_name(e, &n))
-            {
-                note.editors.push(n);
+            let user = self.notes.editor_input.trim().trim_start_matches('@').to_lowercase();
+            if !user.is_empty() && self.request(Job::NoteWrite, move |api| {
+                api.post(&format!("/notes/{id}/editors"), serde_json::json!({ "username": user }))
+                    .map(Reply::NoteSaved)
+            }) {
+                self.notes.editor_input.clear();
             }
-            self.notes.editor_input.clear();
         }
-        if let Some(i) = remove_editor {
-            note.editors.remove(i);
+        if let Some(user) = remove_editor.and_then(|i| note.editors.get(i).cloned()) {
+            self.request(Job::NoteWrite, move |api| {
+                api.delete(&format!("/notes/{id}/editors/{user}"), serde_json::json!({}))
+                    .map(Reply::NoteSaved)
+            });
         }
-        // Quem não pode editar nunca altera a nota (mesmo que a interface mude).
-        if can_edit && note != original {
-            self.store.notes[idx] = note;
-            self.mark_dirty();
-        }
-
         if delete {
-            self.store.notes.remove(idx);
-            self.notes.open = None;
-            self.mark_dirty();
+            self.delete_note(id);
+        } else if save {
+            self.save_note();
         } else if back {
             self.close_note();
         }

@@ -1,0 +1,15 @@
+{
+  "name": "call-me-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "db:local": "wrangler d1 execute call-me --local --file=schema.sql",
+    "db:remote": "wrangler d1 execute call-me --remote --file=schema.sql",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node --test test/api.test.js"
+  },
+  "devDependencies": {
+    "wrangler": "^4.176.2"
+  }
+}

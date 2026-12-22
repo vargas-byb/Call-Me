@@ -1,0 +1,14 @@
+name = "call-me"
+main = "src/index.js"
+compatibility_date = "2026-09-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "call-me"
+# Troque pelo ID devolvido por `npx wrangler d1 create call-me`.
+database_id = "ba5aa12f-22e5-407f-818b-c1f5f4f29609"
+
+[[kv_namespaces]]
+binding = "MEDIA"
+# Troque pelo ID devolvido por `npx wrangler kv namespace create call-me-media`.
+id = "620b777c2f194d56a98a8daf13fc3be2"

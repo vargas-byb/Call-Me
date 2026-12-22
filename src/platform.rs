@@ -51,7 +51,10 @@ pub fn sync_keyboard(want: bool, focus: Option<egui::Id>, tapped: bool) {
     };
     let was = KEYBOARD_SHOWN.swap(want, Ordering::Relaxed);
     if was != want || changed_focus {
-        set_keyboard(want);
+        let password = ["password", "delete_password"]
+            .iter()
+            .any(|id| focus == Some(egui::Id::NULL.with(id)));
+        set_keyboard(want, password);
     } else if want && tapped {
         // A pessoa pode ter baixado o teclado; tocar no campo abre de novo.
         reshow_keyboard();
@@ -65,10 +68,10 @@ pub fn poll_ime() -> Vec<ImeEvent> {
 }
 
 #[cfg(target_os = "android")]
-fn set_keyboard(show: bool) {
+fn set_keyboard(show: bool, password: bool) {
     if let Some(app) = android::app() {
         if show {
-            android::reset_ime(app);
+            android::reset_ime(app, password);
             app.show_soft_input(true);
         } else {
             app.hide_soft_input(true);
@@ -104,7 +107,7 @@ fn poll_ime_impl() -> Vec<ImeEvent> {
 }
 
 #[cfg(not(target_os = "android"))]
-fn set_keyboard(_show: bool) {}
+fn set_keyboard(_show: bool, _password: bool) {}
 
 #[cfg(not(target_os = "android"))]
 fn poll_ime_impl() -> Vec<ImeEvent> {
@@ -147,6 +150,7 @@ mod android {
         APP.get()
     }
 
+    static PASSWORD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     static LAST_TEXT: Mutex<String> = Mutex::new(String::new());
 
     /// Texto de reserva no teclado: sem ele, apagar um texto que já estava no
@@ -156,14 +160,18 @@ mod android {
     }
 
     /// Zera o texto guardado pelo teclado e configura o tipo de campo.
-    pub fn reset_ime(app: &AndroidApp) {
+    pub fn reset_ime(app: &AndroidApp, password: bool) {
+        PASSWORD.store(password, std::sync::atomic::Ordering::Relaxed);
         use winit::platform::android::activity::input::{
             ImeOptions, InputType, TextInputAction, TextInputState, TextSpan,
         };
+        let kind = if password {
+            InputType::TYPE_TEXT_VARIATION_PASSWORD
+        } else {
+            InputType::TYPE_TEXT_FLAG_CAP_SENTENCES
+        };
         app.set_ime_editor_info(
-            InputType::TYPE_CLASS_TEXT
-                | InputType::TYPE_TEXT_FLAG_CAP_SENTENCES
-                | InputType::TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+            InputType::TYPE_CLASS_TEXT | kind | InputType::TYPE_TEXT_FLAG_NO_SUGGESTIONS,
             TextInputAction::Unspecified,
             ImeOptions::empty(),
         );
@@ -190,7 +198,7 @@ mod android {
         }
         if state.text.is_empty() {
             drop(last);
-            reset_ime(app);
+            reset_ime(app, PASSWORD.load(std::sync::atomic::Ordering::Relaxed));
             return Vec::new();
         }
         let old: Vec<char> = last.chars().collect();
@@ -220,7 +228,7 @@ mod android {
         *last = state.text;
         drop(last);
         if saw_enter || running_out {
-            reset_ime(app);
+            reset_ime(app, PASSWORD.load(std::sync::atomic::Ordering::Relaxed));
         }
         out
     }
