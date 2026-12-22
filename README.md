@@ -47,6 +47,9 @@ Ao criar uma tag `v*` (ex.: `v0.1.0`), o APK também vai para **Releases**.
 versão instalada, desinstale antes). Para ter assinatura estável, crie os Secrets
 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` e `ANDROID_KEY_PASSWORD`.
 
+**Código de convite:** para só entrar quem você convidar, rode `npx wrangler secret put INVITE_CODE`
+dentro de `server/`. Sem esse segredo, o cadastro fica aberto.
+
 ## Estrutura
 
 ```

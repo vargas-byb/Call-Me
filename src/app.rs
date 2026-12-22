@@ -39,6 +39,7 @@ pub struct AuthUi {
     pub password: String,
     pub name: String,
     pub register: bool,
+    pub invite: String,
     pub error: Option<String>,
 }
 
@@ -441,7 +442,8 @@ impl CallMeApp {
                     self.auth.password.clone(),
                     self.auth.name.trim().to_string(),
                 );
-                self.request(Job::Auth, move |api| net::login(api, register, &user, &pass, &name));
+                let invite = self.auth.invite.trim().to_string();
+                self.request(Job::Auth, move |api| net::login(api, register, &user, &pass, &name, &invite));
             }
             Err(e) => self.auth.error = Some(e),
         }

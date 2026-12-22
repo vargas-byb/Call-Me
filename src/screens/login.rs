@@ -32,6 +32,9 @@ impl CallMeApp {
                         theme::pill_input(ui, "username", &mut self.auth.username, "Usuário", w, 52.0, 21);
                         let p = theme::pill_field(ui, "password", &mut self.auth.password, "Senha (8 ou mais)", w, 52.0, 100, true);
                         let enter = p.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                        if register {
+                            theme::pill_input(ui, "invite", &mut self.auth.invite, "Código de convite", w, 52.0, 64);
+                        }
 
                         ui.add_space(10.0);
                         let ready = !busy && !self.auth.username.trim().is_empty() && self.auth.password.chars().count() >= 8;

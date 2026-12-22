@@ -1,10 +1,13 @@
 // Testes contra um servidor local: `npm run db:local && npm run dev`, depois `npm test`.
+// Com convite: `npm run dev -- --var INVITE_CODE:teste` e `INVITE_CODE=teste npm test`.
 import test from "node:test";
 import assert from "node:assert/strict";
 
+const invite = process.env.INVITE_CODE;
 const BASE = process.env.CALLME_URL ?? "http://127.0.0.1:8787";
 
 async function call(method, path, { token, body, raw, type } = {}) {
+  if (path === "/register" && invite) body = { invite, ...body };
   const headers = {};
   if (token) headers.authorization = `Bearer ${token}`;
   if (type) headers["content-type"] = type;
@@ -24,6 +27,10 @@ test("contas", async () => {
   a = (await call("POST", "/register", { body: { username: ana, password: "senha-da-ana", name: "Ana" } })).data.token;
   b = (await call("POST", "/register", { body: { username: bia, password: "senha-da-bia" } })).data.token;
   assert.ok(a && b);
+  if (invite) {
+    const semConvite = { username: `x${id}`, password: "12345678", invite: "errado" };
+    assert.equal((await call("POST", "/register", { body: semConvite })).status, 403);
+  }
   assert.equal((await call("POST", "/register", { body: { username: ana.toUpperCase(), password: "12345678" } })).status, 409);
   assert.equal((await call("POST", "/login", { body: { username: ana, password: "errada123" } })).status, 401);
   assert.equal((await call("POST", "/login", { body: { username: `@${ana}`, password: "senha-da-ana" } })).status, 200);

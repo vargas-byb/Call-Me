@@ -70,7 +70,7 @@ async function newSession(db, user) {
   return json({ token, me: publicUser(user) });
 }
 
-async function register({ req, db, ip }) {
+async function register({ req, db, env, ip }) {
   const data = await body(req);
   const user = username(data.username);
   if (!/^[a-z0-9_.]{3,20}$/.test(user)) fail(400, "Usuário: de 3 a 20 letras, números, ponto ou _.");
@@ -79,6 +79,11 @@ async function register({ req, db, ip }) {
   const name = str(data.name, 30) || user;
   await limit(db, `reg:${ip}`, 5, 3600);
   await attempt(db, `reg:${ip}`);
+  // Com o segredo INVITE_CODE definido, só cria conta quem tem o código.
+  // Fica depois do limite de tentativas, para não dar para adivinhar.
+  if (env.INVITE_CODE && String(data.invite ?? "").trim() !== env.INVITE_CODE) {
+    fail(403, "Código de convite inválido.");
+  }
   const salt = random(16);
   const row = await db
     .prepare(

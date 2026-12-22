@@ -229,9 +229,9 @@ impl Api {
     }
 }
 
-pub fn login(api: &Api, register: bool, username: &str, password: &str, name: &str) -> Result<Reply, NetError> {
+pub fn login(api: &Api, register: bool, username: &str, password: &str, name: &str, invite: &str) -> Result<Reply, NetError> {
     let path = if register { "/register" } else { "/login" };
-    api.post(path, json!({ "username": username, "password": password, "name": name }))
+    api.post(path, json!({ "username": username, "password": password, "name": name, "invite": invite }))
         .map(Reply::Auth)
 }
 
@@ -245,7 +245,7 @@ mod tests {
     fn fala_com_o_servidor_local() {
         let base = normalize_server("http://127.0.0.1:8787").unwrap();
         let user = format!("rs{}", std::process::id());
-        let Ok(Reply::Auth(auth)) = login(&Api::new(&base, ""), true, &user, "senha-de-teste", "Teste") else {
+        let Ok(Reply::Auth(auth)) = login(&Api::new(&base, ""), true, &user, "senha-de-teste", "Teste", "") else {
             panic!("cadastro falhou");
         };
         let api = Api::new(&base, &auth.token);
