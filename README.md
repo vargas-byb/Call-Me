@@ -62,9 +62,6 @@ O Android só instala uma versão por cima da outra se as duas tiverem a **mesma
 
 Sem esses Secrets, cada build usa uma chave temporária e é preciso desinstalar antes de atualizar.
 
-> [!CAUTION]
-> Guarde a chave em local seguro e **nunca** a envie para o repositório.
-
 ## 🛠 Desenvolvimento
 
 ### Tecnologias
