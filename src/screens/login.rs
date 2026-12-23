@@ -17,8 +17,7 @@ impl CallMeApp {
                     ui.add_space(32.0);
                     ui.vertical_centered(|ui| {
                         let (rect, _) = ui.allocate_exact_size(egui::vec2(84.0, 84.0), egui::Sense::hover());
-                        ui.painter().circle_filled(rect.center(), 42.0, theme::ACCENT);
-                        theme::paint_icon(ui, theme::Icon::Chat, rect.center(), 44.0, theme::ON_ACCENT);
+                        crate::three::bubble(ui, rect.center(), 46.0);
                         ui.add_space(20.0);
                         ui.label(RichText::new("Bem-vindo ao Call-Me").size(26.0).strong());
                         ui.add_space(18.0);

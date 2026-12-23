@@ -7,7 +7,7 @@ use eframe::egui;
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 
-use crate::data::{Note, Post, User};
+use crate::data::{Comment, Note, Post, User};
 
 const MAX_MEDIA: u64 = 25 * 1024 * 1024;
 
@@ -52,6 +52,7 @@ pub enum Reply {
     Contact(User),
     Posts(Vec<Post>),
     Published,
+    Comments(i64, Vec<Comment>),
     Changed,
     Notes(Vec<Note>),
     NoteCreated(Note),
@@ -71,6 +72,7 @@ pub enum Job {
     Contact,
     Feed,
     Publish,
+    Comment,
     Notes,
     NoteWrite,
     Profile,
@@ -184,6 +186,10 @@ impl Api {
 
     /// Envia uma foto ou vídeo e devolve o identificador no servidor.
     pub fn upload(&self, path: &str, video: bool) -> Result<String, NetError> {
+        self.upload_as(path, if video { "video/mp4" } else { "image/jpeg" })
+    }
+
+    pub fn upload_as(&self, path: &str, mime: &str) -> Result<String, NetError> {
         let file = fs::File::open(path).map_err(|_| error("Não foi possível ler o arquivo."))?;
         if file.metadata().map(|m| m.len()).unwrap_or(0) > MAX_MEDIA {
             return Err(error("O arquivo passa de 25 MB."));
@@ -191,7 +197,7 @@ impl Api {
         let req = Self::agent()
             .put(self.url("/media"))
             .header("authorization", self.auth())
-            .content_type(if video { "video/mp4" } else { "image/jpeg" });
+            .content_type(mime);
         let value: Value = Self::parse(Self::finish(req.send(file))?)?;
         value["id"].as_str().map(str::to_string).ok_or_else(|| error("Envio falhou."))
     }

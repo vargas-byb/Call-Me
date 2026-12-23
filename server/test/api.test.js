@@ -92,3 +92,15 @@ test("perfil, sair e apagar conta", async () => {
   await call("POST", "/logout", { token: b });
   assert.equal((await call("GET", "/sync", { token: b })).status, 401);
 });
+
+test("comentários e áudio", async () => {
+  const token = async (u) => (await call("POST", "/register", { body: { username: u, password: "12345678" } })).data.token;
+  const [x, y] = [await token(`cx${id}`), await token(`cy${id}`)];
+  const post = (await call("POST", "/posts", { token: x, body: { title: "oi" } })).data.id;
+  assert.equal((await call("POST", `/posts/${post}/comments`, { token: y, body: { text: "legal" } })).status, 200);
+  const list = (await call("GET", `/posts/${post}/comments`, { token: x })).data;
+  assert.equal(list[0].text, "legal");
+  assert.equal((await call("GET", "/posts", { token: x })).data.find((p) => p.id === post).comments, 1);
+  assert.equal((await call("DELETE", `/comments/${list[0].id}`, { token: x })).status, 200);
+  assert.equal((await call("PUT", "/media", { token: x, raw: new Uint8Array(10), type: "audio/mp4" })).status, 200);
+});

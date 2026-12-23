@@ -56,3 +56,12 @@ CREATE TABLE IF NOT EXISTS note_editors (
   user_id INTEGER NOT NULL,
   PRIMARY KEY (note_id, user_id)
 );
+
+CREATE TABLE IF NOT EXISTS comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  post_id INTEGER NOT NULL,
+  author_id INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS comments_post ON comments (post_id, id);

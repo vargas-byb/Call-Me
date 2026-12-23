@@ -7,23 +7,32 @@ use eframe::egui::{
 
 use crate::anim;
 
-// Paleta estritamente preto e branco (tons de cinza no meio).
+// Paleta escura no estilo iOS, com verde de mensageiro.
 pub const BG: Color32 = Color32::BLACK;
-pub const SURFACE: Color32 = Color32::from_rgb(16, 16, 16);
-pub const SURFACE_HI: Color32 = Color32::from_rgb(32, 32, 32);
-pub const BORDER: Color32 = Color32::from_rgb(64, 64, 64);
-pub const DIVIDER: Color32 = Color32::from_rgb(28, 28, 28);
-pub const ACCENT: Color32 = Color32::WHITE;
-pub const ACCENT_DIM: Color32 = Color32::from_rgb(90, 90, 90);
+pub const SURFACE: Color32 = Color32::from_rgb(28, 28, 30);
+pub const SURFACE_HI: Color32 = Color32::from_rgb(44, 44, 46);
+pub const BORDER: Color32 = Color32::from_rgb(58, 58, 60);
+pub const DIVIDER: Color32 = Color32::from_rgb(38, 38, 40);
+pub const ACCENT: Color32 = Color32::from_rgb(37, 211, 102);
+pub const ACCENT_DIM: Color32 = Color32::from_rgb(20, 100, 60);
 pub const ON_ACCENT: Color32 = Color32::BLACK;
-pub const TEXT: Color32 = Color32::from_rgb(244, 244, 244);
-pub const MUTED: Color32 = Color32::from_rgb(150, 150, 150);
-pub const DANGER: Color32 = Color32::from_rgb(235, 235, 235);
-pub const BUBBLE_ME: Color32 = Color32::WHITE;
-pub const BUBBLE_ME_TEXT: Color32 = Color32::BLACK;
-pub const BUBBLE_THEM: Color32 = Color32::from_rgb(34, 34, 34);
+pub const TEXT: Color32 = Color32::from_rgb(244, 244, 246);
+pub const MUTED: Color32 = Color32::from_rgb(142, 142, 147);
+pub const DANGER: Color32 = Color32::from_rgb(255, 69, 58);
+pub const BUBBLE_ME: Color32 = Color32::from_rgb(0, 92, 75);
+pub const BUBBLE_ME_TEXT: Color32 = Color32::WHITE;
+pub const BUBBLE_THEM: Color32 = Color32::from_rgb(38, 38, 40);
 
 pub fn apply(ctx: &egui::Context) {
+    // Inter na frente; as fontes padrão continuam como reserva (emojis).
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "inter".into(),
+        std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../assets/Inter.ttf"))),
+    );
+    fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "inter".into());
+    ctx.set_fonts(fonts);
+
     let mut v = egui::Visuals::dark();
     v.panel_fill = BG;
     v.window_fill = SURFACE;
@@ -167,7 +176,7 @@ pub fn pill_button_colored(
 pub fn pill_button_outline(ui: &mut Ui, label: &str, width: f32, height: f32, selected: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let (fill, stroke, fg) = if selected {
-        (Color32::WHITE, Stroke::new(1.0, Color32::WHITE), Color32::BLACK)
+        (ACCENT, Stroke::new(1.0, ACCENT), ON_ACCENT)
     } else {
         (SURFACE_HI, Stroke::new(1.0, BORDER), TEXT)
     };
@@ -196,13 +205,45 @@ pub enum Icon {
     Logout,
     Heart,
     HeartFilled,
+    Mic,
+    Smile,
+    Play,
 }
 
 pub fn paint_icon(ui: &Ui, icon: Icon, center: Pos2, size: f32, color: Color32) {
     let p = ui.painter();
     let s = size / 2.0;
-    let stroke = Stroke::new(2.4, color);
+    let line = (size * 0.09).max(1.4);
+    let stroke = Stroke::new(line, color);
     match icon {
+        Icon::Mic => {
+            let r = Rect::from_center_size(center - vec2(0.0, s * 0.3), vec2(s * 0.8, s * 1.3));
+            p.rect_filled(r, radius(r.width()), color);
+            let arc = (0..=12).map(|i| {
+                let a = (i as f32 / 12.0) * std::f32::consts::PI;
+                center + vec2(a.cos() * s * 0.7, a.sin() * s * 0.6 - s * 0.05)
+            });
+            p.add(egui::Shape::line(arc.collect(), stroke));
+            p.line_segment([center + vec2(0.0, s * 0.55), center + vec2(0.0, s)], stroke);
+        }
+        Icon::Smile => {
+            p.circle_stroke(center, s, stroke);
+            for dx in [-0.35, 0.35] {
+                p.circle_filled(center + vec2(s * dx, -s * 0.25), line * 0.8, color);
+            }
+            let arc = (2..=10).map(|i| {
+                let a = (i as f32 / 12.0) * std::f32::consts::PI;
+                center + vec2(a.cos() * s * 0.55, a.sin() * s * 0.5 + s * 0.05)
+            });
+            p.add(egui::Shape::line(arc.collect(), stroke));
+        }
+        Icon::Play => {
+            p.add(egui::Shape::convex_polygon(
+                vec![center + vec2(-s * 0.6, -s * 0.8), center + vec2(s * 0.8, 0.0), center + vec2(-s * 0.6, s * 0.8)],
+                color,
+                Stroke::NONE,
+            ));
+        }
         Icon::Back => {
             p.line_segment([center + vec2(s * 0.3, -s), center + vec2(-s * 0.6, 0.0)], stroke);
             p.line_segment([center + vec2(-s * 0.6, 0.0), center + vec2(s * 0.3, s)], stroke);
@@ -251,7 +292,7 @@ pub fn paint_icon(ui: &Ui, icon: Icon, center: Pos2, size: f32, color: Color32) 
                     center + vec2(s * 0.5, s * 0.12),
                     center + vec2(s * 0.85, s * 0.55),
                 ],
-                Stroke::new(2.0, color),
+                stroke,
             ));
         }
         Icon::Note => {
@@ -260,7 +301,7 @@ pub fn paint_icon(ui: &Ui, icon: Icon, center: Pos2, size: f32, color: Color32) 
             for dy in [-0.45, 0.0, 0.45] {
                 p.line_segment(
                     [center + vec2(-s * 0.45, s * dy), center + vec2(s * 0.45, s * dy)],
-                    Stroke::new(2.0, color),
+                    stroke,
                 );
             }
         }
@@ -291,11 +332,11 @@ pub fn paint_icon(ui: &Ui, icon: Icon, center: Pos2, size: f32, color: Color32) 
             p.add(egui::Shape::line(pts, stroke));
         }
         Icon::Info => {
-            p.circle_stroke(center, s * 0.95, Stroke::new(2.0, color));
+            p.circle_stroke(center, s * 0.95, stroke);
             p.text(center, Align2::CENTER_CENTER, "i", FontId::proportional(size * 0.62), color);
         }
         Icon::Logout => {
-            let st = Stroke::new(2.2, color);
+            let st = stroke;
             p.add(egui::Shape::line(
                 vec![
                     center + vec2(s * 0.1, -s * 0.9),
@@ -320,7 +361,7 @@ pub fn paint_icon(ui: &Ui, icon: Icon, center: Pos2, size: f32, color: Color32) 
                 })
                 .collect();
             pts.push(pts[0]);
-            p.add(egui::Shape::line(pts, Stroke::new(2.0, color)));
+            p.add(egui::Shape::line(pts, stroke));
         }
         Icon::HeartFilled => {
             let c = center + vec2(0.0, -s * 0.05);
@@ -343,7 +384,7 @@ pub fn paint_icon(ui: &Ui, icon: Icon, center: Pos2, size: f32, color: Color32) 
             p.rect_stroke(
                 Rect::from_min_max(center + vec2(-k * 0.7, -k * 0.6), center + vec2(k * 0.7, k)),
                 CornerRadius::same(2),
-                Stroke::new(2.0, color),
+                stroke,
                 StrokeKind::Middle,
             );
         }
@@ -383,9 +424,9 @@ pub fn fab(ui: &mut Ui, id: &str, area: Rect, since: f64) -> bool {
             // Surge com efeito de mola logo depois de a tela aparecer.
             let grow = anim::spring(anim::progress(ui.ctx(), since + 0.12, 0.6));
             let k = grow * anim::press(ui.ctx(), resp.id, down);
-            let fill = if down { Color32::from_gray(200) } else { Color32::WHITE };
+            let fill = if down { ACCENT_DIM } else { ACCENT };
             let r = anim::shrink(rect, k);
-            ui.painter().rect_filled(r, CornerRadius::same((18.0 * k.min(1.0)) as u8), fill);
+            ui.painter().rect_filled(r, radius(r.height()), fill);
             paint_icon(ui, Icon::Plus, r.center(), d * 0.38 * k, Color32::BLACK);
             clicked = resp.clicked();
         });

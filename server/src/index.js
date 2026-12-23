@@ -1,7 +1,7 @@
 // Servidor do Call-Me: Cloudflare Worker + D1 (dados) + KV (fotos e vídeos).
 
 const MAX_MEDIA = 25 * 1024 * 1024;
-const MIMES = ["image/jpeg", "image/png", "video/mp4"];
+const MIMES = ["image/jpeg", "image/png", "video/mp4", "audio/mp4"];
 // Teto de iterações do PBKDF2 no runtime dos Workers.
 const ITERATIONS = 100_000;
 const SESSION_TTL = 180 * 86400;
@@ -158,6 +158,7 @@ async function deleteMe({ req, db, env, user }) {
   const run = (sql, ...args) => db.prepare(sql).bind(...args);
   await db.batch([
     run("DELETE FROM likes WHERE user_id = ? OR post_id IN (SELECT id FROM posts WHERE author_id = ?)", id, id),
+    run("DELETE FROM comments WHERE author_id = ? OR post_id IN (SELECT id FROM posts WHERE author_id = ?)", id, id),
     run("DELETE FROM posts WHERE author_id = ?", id),
     run("DELETE FROM note_editors WHERE user_id = ? OR note_id IN (SELECT id FROM notes WHERE owner_id = ?)", id, id),
     run("DELETE FROM notes WHERE owner_id = ?", id),
@@ -252,6 +253,7 @@ async function listPosts({ db, user }) {
       `SELECT p.id, u.username AS author, u.name AS author_name, u.photo AS author_photo,
               p.title, p.caption, p.media_id AS media, m.mime, p.ts,
               (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes,
+              (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments,
               EXISTS (SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked
          FROM posts p JOIN users u ON u.id = p.author_id LEFT JOIN media m ON m.id = p.media_id
         ORDER BY p.id DESC LIMIT 50`,
@@ -292,6 +294,7 @@ async function deletePost({ db, env, user, params }) {
   if (post.author_id !== user.id) fail(403, "Só quem publicou pode apagar.");
   await db.batch([
     db.prepare("DELETE FROM likes WHERE post_id = ?").bind(id),
+    db.prepare("DELETE FROM comments WHERE post_id = ?").bind(id),
     db.prepare("DELETE FROM posts WHERE id = ?").bind(id),
   ]);
   if (post.media_id) {
@@ -301,6 +304,42 @@ async function deletePost({ db, env, user, params }) {
       .first();
     if (!used) await dropMedia(env, post.media_id);
   }
+  return json({});
+}
+
+// ------------------------------------------------------------- comentários --
+
+async function listComments({ db, params }) {
+  const { results } = await db
+    .prepare(
+      `SELECT c.id, u.username AS author, u.name AS author_name, c.text, c.ts
+         FROM comments c JOIN users u ON u.id = c.author_id
+        WHERE c.post_id = ? ORDER BY c.id LIMIT 200`,
+    )
+    .bind(Number(params[0]))
+    .all();
+  return json(results);
+}
+
+async function addComment({ req, db, user, params }) {
+  const text = str((await body(req)).text, 500, { required: true, label: "Comentário" });
+  const id = Number(params[0]);
+  if (!(await db.prepare("SELECT 1 FROM posts WHERE id = ?").bind(id).first())) fail(404, "Publicação não encontrada.");
+  await limit(db, `com:${user.id}`, 20, 60);
+  await attempt(db, `com:${user.id}`);
+  await db.prepare("INSERT INTO comments (post_id, author_id, text, ts) VALUES (?, ?, ?, ?)").bind(id, user.id, text, now()).run();
+  return json({});
+}
+
+async function deleteComment({ db, user, params }) {
+  const id = Number(params[0]);
+  const c = await db
+    .prepare("SELECT c.author_id, p.author_id AS owner FROM comments c JOIN posts p ON p.id = c.post_id WHERE c.id = ?")
+    .bind(id)
+    .first();
+  if (!c) fail(404, "Comentário não encontrado.");
+  if (c.author_id !== user.id && c.owner !== user.id) fail(403, "Você não pode apagar este comentário.");
+  await db.prepare("DELETE FROM comments WHERE id = ?").bind(id).run();
   return json({});
 }
 
@@ -398,6 +437,9 @@ const PRIVATE = [
   ["POST", /^\/posts$/, createPost],
   ["POST", /^\/posts\/(\d+)\/like$/, likePost],
   ["DELETE", /^\/posts\/(\d+)$/, deletePost],
+  ["GET", /^\/posts\/(\d+)\/comments$/, listComments],
+  ["POST", /^\/posts\/(\d+)\/comments$/, addComment],
+  ["DELETE", /^\/comments\/(\d+)$/, deleteComment],
   ["GET", /^\/notes$/, listNotes],
   ["POST", /^\/notes$/, createNote],
   ["PUT", /^\/notes\/(\d+)$/, updateNote],

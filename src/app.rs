@@ -8,12 +8,12 @@ use std::{
 };
 
 use eframe::egui::{
-    self, epaint::ClippedShape, vec2, Color32, Frame, Margin, Panel, Sense, Ui,
+    self, epaint::ClippedShape, vec2, Frame, Margin, Panel, Sense, Ui,
 };
 
 use crate::{
     anim,
-    data::{self, Message, Note, Session, Store},
+    data::{self, Comment, Message, Note, Session, Store},
     net::{self, Api, Event, Job, NetError, Reply},
     platform::{self, Picked},
     theme::{self, Icon},
@@ -57,6 +57,10 @@ pub struct ChatUi {
     pub dialog_since: f64,
     /// Conversa e instante da última mensagem enviada (para animar o balão).
     pub sent: Option<(String, f64)>,
+    pub emoji: bool,
+    /// Arquivo e instante de início da gravação em andamento.
+    pub recording: Option<(String, f64)>,
+    pub status: Option<String>,
 }
 
 #[derive(Default)]
@@ -69,6 +73,10 @@ pub struct MediaUi {
     pub status: Option<String>,
     /// Publicação e instante da última curtida.
     pub liked_at: Option<(i64, f64)>,
+    /// Publicação com os comentários abertos.
+    pub thread: Option<i64>,
+    pub comments: Vec<Comment>,
+    pub comment_draft: String,
 }
 
 #[derive(Default)]
@@ -136,7 +144,6 @@ pub struct CallMeApp {
     pub entered: f64,
     transition: Option<Transition>,
     tab_fade: Option<f64>,
-    nav_from: f32,
     nav_to: f32,
     nav_since: f64,
     welcome: Option<f64>,
@@ -174,7 +181,6 @@ impl CallMeApp {
             entered: 0.0,
             transition: None,
             tab_fade: None,
-            nav_from: 0.0,
             nav_to: 0.0,
             nav_since: -10.0,
             welcome: None,
@@ -310,7 +316,7 @@ impl CallMeApp {
         match job {
             Job::Auth => self.auth.error = msg,
             Job::Send | Job::Contact | Job::Sync => self.chat.error = msg,
-            Job::Feed | Job::Publish | Job::Media => self.media.status = msg,
+            Job::Feed | Job::Publish | Job::Media | Job::Comment => self.media.status = msg,
             Job::Notes | Job::NoteWrite => {
                 self.notes.error = msg;
                 self.notes.closing = false;
@@ -388,6 +394,13 @@ impl CallMeApp {
                 self.refresh_posts();
             }
             Reply::Changed => self.refresh_posts(),
+            Reply::Comments(post, list) => {
+                if self.media.thread == Some(post) {
+                    self.media.comments = list;
+                    self.media.status = None;
+                    self.refresh_posts();
+                }
+            }
             Reply::Notes(notes) => {
                 self.store.notes = notes;
                 self.notes.error = None;
@@ -448,6 +461,7 @@ impl CallMeApp {
 
     /// Sai da conta e apaga o que estava guardado no aparelho.
     pub fn sign_out(&mut self) {
+        self.cancel_recording();
         let _ = std::fs::remove_dir_all(self.data_dir.join("media"));
         let (server, text_scale) = (self.store.server.clone(), self.store.text_scale);
         self.store = Store { server: server.clone(), text_scale, ..Default::default() };
@@ -544,7 +558,7 @@ impl CallMeApp {
     fn in_detail_view(&self) -> bool {
         match self.tab {
             Tab::Chats => self.chat.open.is_some(),
-            Tab::Media => self.media.composing,
+            Tab::Media => self.media.composing || self.media.thread.is_some(),
             Tab::Notes => self.notes.draft.is_some(),
             Tab::Me => self.me.editing,
             Tab::Calls => false,
@@ -571,32 +585,14 @@ impl CallMeApp {
                     (Tab::Me, Icon::Person, "Você"),
                 ];
                 let current = tabs.iter().position(|t| t.0 == self.tab).unwrap_or(0) as f32;
-                let t = anim::progress(ui.ctx(), self.nav_since, 0.5);
-                let mut pos = self.nav_from + (self.nav_to - self.nav_from) * anim::spring(t);
                 if current != self.nav_to {
-                    self.nav_from = pos;
                     self.nav_to = current;
                     self.nav_since = anim::now(ui.ctx());
-                    ui.ctx().request_repaint();
                 }
-                if t >= 1.0 {
-                    pos = self.nav_to;
-                }
+                let t = anim::progress(ui.ctx(), self.nav_since, 0.5);
 
                 let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
                 let w = bar.width() / tabs.len() as f32;
-                // Pílula que desliza e estica de uma aba para a outra.
-                let stretch = if t < 1.0 {
-                    (self.nav_to - self.nav_from).abs() * 14.0 * (t * std::f32::consts::PI).sin()
-                } else {
-                    0.0
-                };
-                let pill = egui::Rect::from_center_size(
-                    egui::pos2(bar.left() + w * (pos + 0.5), bar.top() + 19.0),
-                    vec2((w - 8.0).min(58.0) + stretch, 32.0),
-                );
-                ui.painter().rect_filled(pill, egui::CornerRadius::same(16), Color32::WHITE);
-
                 for (i, (tab, icon, label)) in tabs.into_iter().enumerate() {
                     let rect = egui::Rect::from_min_size(
                         bar.min + vec2(w * i as f32, 0.0),
@@ -604,8 +600,7 @@ impl CallMeApp {
                     );
                     let resp = ui.interact(rect, egui::Id::NULL.with(("nav_tab", i)), Sense::click());
                     let active = self.tab == tab;
-                    let under_pill = (pos - i as f32).abs() < 0.5;
-                    let color = if under_pill { Color32::BLACK } else { theme::MUTED };
+                    let color = if active { theme::ACCENT } else { theme::MUTED };
                     let bounce = if active && t < 1.0 {
                         1.0 + 0.3 * (t * std::f32::consts::PI).sin()
                     } else {
@@ -616,7 +611,7 @@ impl CallMeApp {
                         ui,
                         icon,
                         rect.center_top() + vec2(0.0, 19.0),
-                        22.0 * bounce * k * k,
+                        24.0 * bounce * k * k,
                         color,
                     );
                     theme::paint_text_fit(
@@ -624,7 +619,7 @@ impl CallMeApp {
                         rect.center_top() + vec2(0.0, 45.0),
                         label,
                         12.0,
-                        if active { Color32::WHITE } else { theme::MUTED },
+                        color,
                         w - 2.0,
                     );
                     if resp.clicked() {
@@ -744,7 +739,7 @@ impl CallMeApp {
 
     /// Saudação em tela cheia, no estilo da configuração inicial do iPhone.
     fn ui_welcome(&mut self, ui: &mut Ui) {
-        const TOTAL: f32 = 2.6;
+        const TOTAL: f32 = 3.0;
         let Some(start) = self.welcome else { return };
         let ctx = ui.ctx().clone();
         let t = anim::progress(&ctx, start, TOTAL) * TOTAL;
@@ -765,10 +760,11 @@ impl CallMeApp {
                 skip = resp.clicked() && out == 0.0;
                 ui.set_opacity(1.0 - out);
                 ui.painter().rect_filled(screen, 0.0, theme::BG);
-                let words = [("Olá,", 56.0, theme::TEXT, 0.15), (name.as_str(), 40.0, theme::MUTED, 0.6)];
+                crate::three::hello(ui, screen.center() - vec2(0.0, 60.0 + out * 40.0), ((t - 0.15) / 1.4).clamp(0.0, 1.0));
+                let words = [(name.as_str(), 34.0, theme::MUTED, 1.2)];
                 for (i, (word, size, color, delay)) in words.into_iter().enumerate() {
                     let e = anim::ease(((t - delay) / 0.8).clamp(0.0, 1.0));
-                    let pos = screen.center() + vec2(0.0, -30.0 + 66.0 * i as f32 + (1.0 - e) * 30.0 - out * 40.0);
+                    let pos = screen.center() + vec2(0.0, 40.0 + 66.0 * i as f32 + (1.0 - e) * 30.0 - out * 40.0);
                     theme::paint_text_fit(ui, pos, word, size * (0.9 + 0.1 * e), color.gamma_multiply(e), screen.width() - 40.0);
                 }
             });
@@ -811,10 +807,14 @@ impl CallMeApp {
         }
         if self.in_detail_view() {
             match self.tab {
-                Tab::Chats => self.chat.open = None,
+                Tab::Chats => self.leave_chat(),
                 Tab::Notes => self.close_note(),
                 Tab::Me => self.close_profile_editor(),
-                Tab::Media => self.close_compose(),
+                Tab::Media => {
+                    if self.media.thread.take().is_none() {
+                        self.close_compose();
+                    }
+                }
                 Tab::Calls => {}
             }
         } else if self.store.session.is_some() && self.tab != Tab::Chats {

@@ -4,7 +4,7 @@
 
 # Call-Me
 
-**Conversas, mídias e anotações em um só app, num visual todo em preto e branco.**
+**Conversas, mídias e anotações em um só app, num visual escuro com verde.**
 
 [![Gerar APK](https://github.com/vargas-byb/Call-Me/actions/workflows/android.yml/badge.svg)](https://github.com/vargas-byb/Call-Me/actions/workflows/android.yml)
 ![Android 9+](https://img.shields.io/badge/Android-9%2B-000000?logo=android&logoColor=white)
@@ -75,9 +75,6 @@ O Android só instala uma versão por cima da outra se as duas tiverem a **mesma
 | `ANDROID_KEY_PASSWORD` | Senha do alias, se for diferente | |
 
 Sem esses Secrets, cada build usa uma chave temporária e é preciso desinstalar antes de atualizar.
-
-> [!CAUTION]
-> Guarde a chave em local seguro e **nunca** a envie para o repositório.
 
 ## 🛠 Desenvolvimento
 

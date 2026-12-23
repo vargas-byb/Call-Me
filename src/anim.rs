@@ -1,7 +1,7 @@
 //! Animações no estilo iOS: molas, entradas em cascata e transições de tela.
 
 use eframe::egui::{
-    emath::TSTransform, epaint::ClippedShape, layers::ShapeIdx, pos2, vec2, Color32, Context, Id,
+    emath::TSTransform, epaint::ClippedShape, layers::ShapeIdx, vec2, Color32, Context, Id,
     Rect, Shape, Ui,
 };
 
@@ -119,19 +119,4 @@ pub fn dim(ui: &Ui, rect: Rect, x: f32, amount: f32) {
         0.0,
         Color32::from_black_alpha((amount.clamp(0.0, 1.0) * 140.0) as u8),
     );
-}
-
-/// Anéis que se expandem atrás de um logo.
-pub fn rings(ui: &Ui, center: eframe::egui::Pos2, radius: f32) {
-    let time = now(ui.ctx());
-    for i in 0..2 {
-        let p = ((time * 0.4 + i as f64 * 0.5) % 1.0) as f32;
-        ui.painter().circle_stroke(
-            pos2(center.x, center.y),
-            radius + p * 30.0,
-            eframe::egui::Stroke::new(1.2, Color32::from_white_alpha(((1.0 - p) * 50.0) as u8)),
-        );
-    }
-    ui.ctx()
-        .request_repaint_after(std::time::Duration::from_millis(33));
 }

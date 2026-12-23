@@ -7,6 +7,7 @@ mod net;
 mod platform;
 mod screens;
 mod theme;
+mod three;
 
 use std::path::PathBuf;
 

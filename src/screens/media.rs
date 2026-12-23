@@ -18,12 +18,17 @@ enum PostAction {
     Like(usize),
     Delete(usize),
     Open(String),
+    Comments(i64),
 }
 
 impl CallMeApp {
     pub fn ui_media(&mut self, ui: &mut Ui) {
         if self.media.composing {
             self.ui_compose(ui);
+            return;
+        }
+        if let Some(id) = self.media.thread {
+            self.ui_comments(ui, id);
             return;
         }
         self.header(ui, "Mídias");
@@ -109,7 +114,92 @@ impl CallMeApp {
                     self.open_when_ready = Some(id);
                 }
             }
+            Some(PostAction::Comments(id)) => {
+                self.media.thread = Some(id);
+                self.media.comments.clear();
+                self.media.comment_draft.clear();
+                self.media.status = None;
+                self.load_comments(id);
+            }
             None => {}
+        }
+    }
+
+    fn load_comments(&mut self, post: i64) {
+        self.request(Job::Comment, move |api| {
+            api.get(&format!("/posts/{post}/comments")).map(|c| Reply::Comments(post, c))
+        });
+    }
+
+    fn ui_comments(&mut self, ui: &mut Ui, post: i64) {
+        let me = self.store.me().username;
+        let owner = self.store.posts.iter().any(|p| p.id == post && p.author == me);
+        let busy = self.is_busy(Job::Comment);
+        let mut back = false;
+        let mut send = false;
+        let mut delete = None;
+        Panel::top("comments_header")
+            .show_separator_line(false)
+            .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(8, 8)))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    back = theme::icon_button(ui, Icon::Back, 44.0, None, theme::TEXT).clicked();
+                    ui.label(RichText::new("Comentários").size(19.0).strong());
+                });
+            });
+        Panel::bottom("comment_input")
+            .show_separator_line(false)
+            .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(10, 8)))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let w = ui.available_width() - 48.0 - ui.spacing().item_spacing.x;
+                    let r = theme::pill_input(ui, "comment", &mut self.media.comment_draft, "Comentar", w, 48.0, 500);
+                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let clicked = theme::icon_button(ui, Icon::Send, 48.0, Some(theme::ACCENT), theme::ON_ACCENT).clicked();
+                    send = !busy && (clicked || enter) && !self.media.comment_draft.trim().is_empty();
+                });
+            });
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(16, 8)))
+            .show(ui, |ui| {
+                ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    if let Some(e) = &self.media.status {
+                        ui.label(RichText::new(e).color(theme::DANGER));
+                    }
+                    if self.media.comments.is_empty() {
+                        ui.label(theme::muted(if busy { "Carregando…" } else { "Ninguém comentou ainda." }));
+                    }
+                    for c in &self.media.comments {
+                        ui.horizontal_top(|ui| {
+                            theme::avatar(ui, &c.author_name, None, 34.0);
+                            ui.vertical(|ui| {
+                                ui.label(theme::muted(format!("{} · {}", c.author_name, data::time_ago(c.ts))).size(13.0));
+                                ui.add(egui::Label::new(&c.text).wrap());
+                                if (owner || c.author == me) && ui.small_button("Apagar").clicked() {
+                                    delete = Some(c.id);
+                                }
+                            });
+                        });
+                        ui.add_space(6.0);
+                    }
+                });
+            });
+        if send {
+            let text = std::mem::take(&mut self.media.comment_draft);
+            self.request(Job::Comment, move |api| {
+                let path = format!("/posts/{post}/comments");
+                api.post::<serde_json::Value>(&path, serde_json::json!({ "text": text.trim() }))?;
+                api.get(&path).map(|c| Reply::Comments(post, c))
+            });
+        }
+        if let Some(id) = delete {
+            self.request(Job::Comment, move |api| {
+                api.delete::<serde_json::Value>(&format!("/comments/{id}"), serde_json::json!({}))?;
+                api.get(&format!("/posts/{post}/comments")).map(|c| Reply::Comments(post, c))
+            });
+        }
+        if back {
+            self.media.thread = None;
         }
     }
 
@@ -339,6 +429,9 @@ fn post_card(
                 );
                 if resp.clicked() {
                     action = Some(PostAction::Like(index));
+                }
+                if ui.button(format!("Comentários ({})", post.comments)).clicked() {
+                    action = Some(PostAction::Comments(post.id));
                 }
             });
         });

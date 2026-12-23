@@ -300,6 +300,7 @@ dependencies = [
  "eframe",
  "egui_extras",
  "env_logger",
+ "epaint",
  "image",
  "jni 0.21.1",
  "log",

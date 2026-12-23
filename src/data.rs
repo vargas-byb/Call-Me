@@ -33,6 +33,23 @@ pub struct Message {
     pub ts: i64,
 }
 
+impl Message {
+    /// Mensagem de voz: `[voz:<id do áudio>:<segundos>]`.
+    pub fn voice(&self) -> Option<(&str, u32)> {
+        let (id, secs) = self.text.strip_prefix("[voz:")?.strip_suffix(']')?.split_once(':')?;
+        Some((id, secs.parse().ok()?))
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Comment {
+    pub id: i64,
+    pub author: String,
+    pub author_name: String,
+    pub text: String,
+    pub ts: i64,
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Chat {
     pub peer: User,
@@ -51,6 +68,8 @@ pub struct Post {
     pub video: bool,
     pub likes: u32,
     pub liked: bool,
+    #[serde(default)]
+    pub comments: u32,
     pub ts: i64,
 }
 
