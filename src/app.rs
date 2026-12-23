@@ -50,6 +50,8 @@ pub struct ChatUi {
     pub editing: Option<usize>,
     pub emoji_open: bool,
     pub emoji_tab: usize,
+    /// 0 = emojis, 1 = GIF, 2 = figurinhas.
+    pub panel_kind: usize,
 }
 
 pub struct Recording {
@@ -133,6 +135,8 @@ impl CallMeApp {
     pub fn new(data_dir: PathBuf) -> Self {
         let mut store = Store::load(&data_dir);
         let expired = store.expire();
+        // Quem já tem conta é saudado ao abrir o app (-1 = começa no primeiro quadro).
+        let welcome = store.profile.is_some().then_some(-1.0);
         let mut app = Self {
             store,
             data_dir,
@@ -142,7 +146,11 @@ impl CallMeApp {
             name_error: false,
             name_focused: false,
             tab: Tab::Chats,
-            chat: ChatUi::default(),
+            chat: ChatUi {
+                // Abre em "Smileys e pessoas", não nos recentes.
+                emoji_tab: 1,
+                ..ChatUi::default()
+            },
             media: MediaUi::default(),
             notes: NotesUi::default(),
             me: MeUi::default(),
@@ -154,7 +162,7 @@ impl CallMeApp {
             nav_from: 0.0,
             nav_to: 0.0,
             nav_since: -10.0,
-            welcome: None,
+            welcome,
             back_requested: false,
             last_expire: Instant::now(),
         };
@@ -446,8 +454,12 @@ impl CallMeApp {
     /// Saudação em tela cheia, no estilo da configuração inicial do iPhone.
     fn ui_welcome(&mut self, ui: &mut Ui) {
         const TOTAL: f32 = 2.6;
-        let Some(start) = self.welcome else { return };
+        let Some(mut start) = self.welcome else { return };
         let ctx = ui.ctx().clone();
+        if start < 0.0 {
+            start = anim::now(&ctx);
+            self.welcome = Some(start);
+        }
         let t = anim::progress(&ctx, start, TOTAL) * TOTAL;
         if t >= TOTAL {
             self.welcome = None;
@@ -474,7 +486,7 @@ impl CallMeApp {
                 }
             });
         if skip {
-            self.welcome = Some(anim::now(&ctx) - (TOTAL - 0.5) as f64);
+            self.welcome = Some((anim::now(&ctx) - (TOTAL - 0.5) as f64).max(0.0));
         }
     }
 

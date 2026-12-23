@@ -100,6 +100,8 @@ pub struct Store {
     pub notes: Vec<Note>,
     pub text_scale: f32,
     pub next_id: u64,
+    /// Emojis usados há pouco, do mais novo para o mais antigo.
+    pub recent_emojis: Vec<String>,
 }
 
 impl Store {

@@ -16,8 +16,35 @@ use crate::{
     theme::{self, Icon},
 };
 
-/// Ícone de cada aba de emojis, na ordem de `emojis::Group`.
-const TABS: [&str; 9] = ["😀", "👋", "🐶", "🍔", "🚗", "⚽", "💡", "❤", "🏁"];
+use unicode_segmentation::UnicodeSegmentation;
+
+/// Categorias na mesma ordem e divisão do WhatsApp (a 0 são os recentes).
+const CATEGORIES: [&str; 9] = [
+    "Recentes",
+    "Smileys e pessoas",
+    "Animais e natureza",
+    "Comidas e bebidas",
+    "Atividades",
+    "Viagens e lugares",
+    "Objetos",
+    "Símbolos",
+    "Bandeiras",
+];
+
+fn category(i: usize) -> &'static [emojis::Group] {
+    use emojis::Group::*;
+    match i {
+        1 => &[SmileysAndEmotion, PeopleAndBody],
+        2 => &[AnimalsAndNature],
+        3 => &[FoodAndDrink],
+        4 => &[Activities],
+        5 => &[TravelAndPlaces],
+        6 => &[Objects],
+        7 => &[Symbols],
+        8 => &[Flags],
+        _ => &[],
+    }
+}
 
 impl CallMeApp {
     pub fn ui_composer(&mut self, ui: &mut Ui, idx: usize) {
@@ -250,42 +277,107 @@ impl CallMeApp {
     }
 
     fn ui_emoji(&mut self, ui: &mut Ui) {
-        let height = (ui.ctx().content_rect().height() * 0.38).max(180.0);
+        let height = (ui.ctx().content_rect().height() * 0.45).max(220.0);
         Panel::bottom("emoji_panel")
             .show_separator_line(false)
             .exact_size(height)
-            .frame(Frame::new().fill(theme::SURFACE).inner_margin(Margin::symmetric(6, 6)))
+            .frame(Frame::new().fill(theme::SURFACE).inner_margin(Margin::symmetric(6, 8)))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                let w = ui.available_width() / TABS.len() as f32;
-                ui.horizontal(|ui| {
-                    for (i, icon) in TABS.iter().enumerate() {
-                        if cell(ui, icon, w, 38.0, 20.0, i == self.chat.emoji_tab).clicked() {
-                            self.chat.emoji_tab = i;
-                        }
+                self.ui_panel_kinds(ui);
+                match self.chat.panel_kind {
+                    0 => self.ui_emoji_grid(ui),
+                    kind => {
+                        let what = if kind == 1 { "GIFs" } else { "Figurinhas" };
+                        ui.add_space(40.0);
+                        ui.vertical_centered(|ui| ui.label(theme::muted(format!("{what}: em breve"))));
                     }
-                });
-                let Some(group) = emojis::Group::iter().nth(self.chat.emoji_tab) else { return };
-                let list: Vec<&str> = group.emojis().map(|e| e.as_str()).collect();
-                let cols = ((ui.available_width() / 44.0) as usize).max(1);
-                let size = ui.available_width() / cols as f32;
-                let rows = list.len().div_ceil(cols);
-                // Só as linhas visíveis são desenhadas, para não pesar.
-                ScrollArea::vertical()
-                    .id_salt(("emoji", self.chat.emoji_tab))
-                    .auto_shrink([false, false])
-                    .show_rows(ui, size, rows, |ui, range| {
-                        for row in range {
-                            ui.horizontal(|ui| {
-                                for e in list.iter().skip(row * cols).take(cols) {
-                                    if cell(ui, e, size, size, 28.0, false).clicked() {
-                                        self.insert_emoji(ui.ctx(), e);
-                                    }
-                                }
-                            });
+                }
+            });
+    }
+
+    /// Topo: Emoji | GIF | Figurinhas, e o botão de apagar.
+    fn ui_panel_kinds(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            let side = 44.0;
+            let w = ((ui.available_width() - side * 2.0) / 3.0).min(80.0);
+            ui.add_space((ui.available_width() - w * 3.0) / 2.0);
+            for kind in 0..3 {
+                let resp = cell(ui, "", w, 34.0, 1.0, self.chat.panel_kind == kind);
+                let c = resp.rect.center();
+                let color = if self.chat.panel_kind == kind { theme::TEXT } else { theme::MUTED };
+                match kind {
+                    0 => theme::paint_icon(ui, Icon::Smile, c, 18.0, color),
+                    1 => theme::paint_text_fit(ui, c, "GIF", 15.0, color, w),
+                    _ => theme::paint_icon(ui, Icon::Note, c, 18.0, color),
+                }
+                if resp.clicked() {
+                    self.chat.panel_kind = kind;
+                }
+            }
+            ui.add_space((ui.available_width() - side).max(0.0));
+            let resp = cell(ui, "", side, 34.0, 1.0, false);
+            // Desenhado à mão: a fonte não tem o símbolo de apagar.
+            let c = resp.rect.center();
+            let st = egui::Stroke::new(1.6, theme::MUTED);
+            let shape = [(-11.0, 0.0), (-5.0, -7.0), (10.0, -7.0), (10.0, 7.0), (-5.0, 7.0), (-11.0, 0.0)];
+            ui.painter().add(egui::Shape::line(shape.map(|(x, y)| c + vec2(x, y)).to_vec(), st));
+            ui.painter().line_segment([c + vec2(-2.0, -3.0), c + vec2(4.0, 3.0)], st);
+            ui.painter().line_segment([c + vec2(-2.0, 3.0), c + vec2(4.0, -3.0)], st);
+            if resp.clicked() {
+                // Apaga um emoji inteiro, mesmo os formados por vários códigos.
+                if let Some((i, _)) = self.chat.draft.grapheme_indices(true).next_back() {
+                    self.chat.draft.truncate(i);
+                }
+            }
+        });
+        ui.add_space(4.0);
+    }
+
+    fn ui_emoji_grid(&mut self, ui: &mut Ui) {
+        let tab = self.chat.emoji_tab;
+        let list: Vec<String> = if tab == 0 {
+            self.store.recent_emojis.clone()
+        } else {
+            category(tab).iter().flat_map(|g| g.emojis()).map(|e| e.as_str().to_owned()).collect()
+        };
+        ui.add_space(4.0);
+        ui.label(RichText::new(CATEGORIES[tab]).size(14.0).color(theme::MUTED));
+        ui.add_space(4.0);
+
+        let bar = 40.0;
+        let cols = ((ui.available_width() / 44.0) as usize).max(1);
+        let size = ui.available_width() / cols as f32;
+        let rows = list.len().div_ceil(cols);
+        // Só as linhas visíveis são desenhadas, para não pesar.
+        ScrollArea::vertical()
+            .id_salt(("emoji", tab))
+            .auto_shrink([false, false])
+            .max_height(ui.available_height() - bar)
+            .show_rows(ui, size, rows, |ui, range| {
+                for row in range {
+                    ui.horizontal(|ui| {
+                        for e in list.iter().skip(row * cols).take(cols) {
+                            if cell(ui, e, size, size, 28.0, false).clicked() {
+                                self.insert_emoji(ui.ctx(), e);
+                            }
                         }
                     });
+                }
             });
+
+        // Barra de categorias embaixo.
+        let w = ui.available_width() / CATEGORIES.len() as f32;
+        ui.horizontal(|ui| {
+            for i in 0..CATEGORIES.len() {
+                let resp = cell(ui, "", w, bar, 1.0, i == tab);
+                let color = if i == tab { theme::TEXT } else { theme::MUTED };
+                category_icon(ui, i, resp.rect.center(), color);
+                if resp.clicked() {
+                    self.chat.emoji_tab = i;
+                }
+            }
+        });
     }
 
     fn insert_emoji(&mut self, ctx: &egui::Context, emoji: &str) {
@@ -293,12 +385,71 @@ impl CallMeApp {
             return;
         }
         self.chat.draft.push_str(emoji);
+        let recent = &mut self.store.recent_emojis;
+        recent.retain(|e| e != emoji);
+        recent.insert(0, emoji.to_owned());
+        recent.truncate(32);
+        self.mark_dirty();
         // Leva o cursor para o fim, senão o teclado apagaria no lugar errado.
         let id = egui::Id::NULL.with("chat_draft");
         if let Some(mut st) = egui::TextEdit::load_state(ctx, id) {
             let end = egui::text::CCursor::new(self.chat.draft.chars().count());
             st.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
             st.store(ctx, id);
+        }
+    }
+}
+
+/// Ícones simples, de uma cor só, para a barra de categorias.
+fn category_icon(ui: &Ui, i: usize, c: egui::Pos2, color: egui::Color32) {
+    let p = ui.painter();
+    let st = egui::Stroke::new(1.6, color);
+    let at = |x: f32, y: f32| c + vec2(x, y);
+    let line = |pts: &[(f32, f32)]| {
+        p.add(egui::Shape::line(pts.iter().map(|&(x, y)| at(x, y)).collect(), st));
+    };
+    match i {
+        0 => {
+            p.circle_stroke(c, 9.0, st);
+            line(&[(0.0, -5.0), (0.0, 0.0), (4.0, 2.0)]);
+        }
+        1 => theme::paint_icon(ui, Icon::Smile, c, 17.0, color),
+        2 => {
+            // Pata.
+            p.circle_filled(at(0.0, 4.0), 5.0, color);
+            for (x, y) in [(-7.0, -1.0), (-3.0, -6.0), (3.0, -6.0), (7.0, -1.0)] {
+                p.circle_filled(at(x, y), 2.4, color);
+            }
+        }
+        3 => {
+            // Xícara.
+            line(&[(-7.0, -5.0), (-6.0, 7.0), (4.0, 7.0), (5.0, -5.0), (-7.0, -5.0)]);
+            line(&[(5.0, -2.0), (9.0, -1.0), (8.0, 3.0), (4.5, 3.0)]);
+        }
+        4 => {
+            p.circle_stroke(c, 9.0, st);
+            p.circle_filled(c, 3.0, color);
+            for (x, y) in [(0.0, -9.0), (8.5, -3.0), (5.0, 7.5), (-5.0, 7.5), (-8.5, -3.0)] {
+                p.line_segment([c, at(x, y)], st);
+            }
+        }
+        5 => {
+            // Carro.
+            line(&[(-9.0, 5.0), (-9.0, 0.0), (-6.0, -6.0), (6.0, -6.0), (9.0, 0.0), (9.0, 5.0), (-9.0, 5.0)]);
+            line(&[(-9.0, 0.0), (9.0, 0.0)]);
+            for x in [-5.0, 5.0] {
+                p.circle_filled(at(x, 6.0), 2.5, color);
+            }
+        }
+        6 => {
+            // Lâmpada.
+            p.circle_stroke(at(0.0, -3.0), 6.0, st);
+            line(&[(-3.0, 5.0), (3.0, 5.0)]);
+            line(&[(-2.0, 8.5), (2.0, 8.5)]);
+        }
+        7 => theme::paint_text_fit(ui, c, "&%", 14.0, color, 24.0),
+        _ => {
+            line(&[(-7.0, 9.0), (-7.0, -8.0), (7.0, -8.0), (4.0, -3.0), (7.0, 2.0), (-7.0, 2.0)]);
         }
     }
 }
