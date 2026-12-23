@@ -125,6 +125,62 @@ pub fn deliver(p: Picked) {
     }
 }
 
+// ------------------------------------------------------------------ áudio --
+
+#[cfg(target_os = "android")]
+mod audio {
+    use super::android::{call_bool, call_int, call_path, call_void};
+
+    pub fn rec_start(path: &str) -> bool {
+        call_path("recStart", path)
+    }
+    pub fn rec_pause(paused: bool) {
+        call_void(if paused { "recPause" } else { "recResume" });
+    }
+    pub fn rec_stop() -> bool {
+        call_bool("recStop")
+    }
+    pub fn rec_level() -> u8 {
+        // Raiz para os sons baixos também aparecerem.
+        ((call_int("recLevel").max(0) as f32 / 32767.0).sqrt() * 100.0).min(100.0) as u8
+    }
+    pub fn play(path: &str) -> bool {
+        call_path("play", path)
+    }
+    pub fn play_stop() {
+        call_void("stopPlay");
+    }
+    /// Posição em milissegundos; negativo quando terminou.
+    pub fn play_pos() -> i32 {
+        call_int("playPos")
+    }
+}
+
+/// No computador não há microfone: simula as ondas para testar a tela.
+#[cfg(not(target_os = "android"))]
+mod audio {
+    pub fn rec_start(_path: &str) -> bool {
+        true
+    }
+    pub fn rec_pause(_paused: bool) {}
+    pub fn rec_stop() -> bool {
+        true
+    }
+    pub fn rec_level() -> u8 {
+        let n = std::time::UNIX_EPOCH.elapsed().map(|d| d.subsec_millis()).unwrap_or(0);
+        (20 + n * 7 % 70) as u8
+    }
+    pub fn play(_path: &str) -> bool {
+        false
+    }
+    pub fn play_stop() {}
+    pub fn play_pos() -> i32 {
+        -1
+    }
+}
+
+pub use audio::*;
+
 // ---------------------------------------------------------------- Android --
 
 #[cfg(target_os = "android")]
@@ -240,6 +296,32 @@ mod android {
             return Err("erro ao chamar o Android".into());
         }
         res.map_err(|e| e.to_string())
+    }
+
+    fn report<T: Default>(r: Result<T, String>) -> T {
+        r.unwrap_or_else(|e| {
+            log::warn!("{e}");
+            T::default()
+        })
+    }
+
+    pub fn call_void(name: &str) {
+        report(with_activity(|env, a| env.call_method(a, name, "()V", &[]).map(|_| ())))
+    }
+
+    pub fn call_bool(name: &str) -> bool {
+        report(with_activity(|env, a| env.call_method(a, name, "()Z", &[])?.z()))
+    }
+
+    pub fn call_int(name: &str) -> i32 {
+        report(with_activity(|env, a| env.call_method(a, name, "()I", &[])?.i()))
+    }
+
+    pub fn call_path(name: &str, path: &str) -> bool {
+        report(with_activity(|env, a| {
+            let p = env.new_string(path)?;
+            env.call_method(a, name, "(Ljava/lang/String;)Z", &[JValue::Object(&p)])?.z()
+        }))
     }
 
     pub fn minimize() {

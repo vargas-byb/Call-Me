@@ -1,6 +1,10 @@
 package com.callme.app;
 
+import android.Manifest;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.media.MediaPlayer;
+import android.media.MediaRecorder;
 import android.graphics.Bitmap;
 import android.graphics.ImageDecoder;
 import android.net.Uri;
@@ -125,6 +129,13 @@ public class MainActivity extends GameActivity {
                 if (video) {
                     out = new File(dir, base + ".mp4");
                     copy(uri, out);
+                } else if ("image/gif".equals(mime)) {
+                    // GIF é copiado como está, para continuar animado.
+                    out = new File(dir, base + ".gif");
+                    copy(uri, out);
+                    if (out.length() > 8 * 1024 * 1024) {
+                        throw new IOException("GIF grande demais");
+                    }
                 } else {
                     out = new File(dir, base + ".jpg");
                     saveImage(uri, out, square);
@@ -178,6 +189,94 @@ public class MainActivity extends GameActivity {
         try (FileOutputStream fos = new FileOutputStream(out)) {
             bmp.compress(Bitmap.CompressFormat.JPEG, 88, fos);
         }
+    }
+
+    private MediaRecorder recorder;
+    private MediaPlayer player;
+
+    /** Começa a gravar. Sem permissão do microfone, pede e devolve false. */
+    public boolean recStart(String path) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1));
+            return false;
+        }
+        stopPlay();
+        try {
+            recorder = new MediaRecorder();
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            recorder.setAudioEncodingBitRate(32000);
+            recorder.setAudioSamplingRate(22050);
+            recorder.setOutputFile(path);
+            recorder.prepare();
+            recorder.start();
+            return true;
+        } catch (Exception e) {
+            Log.e(TAG, "falha ao gravar", e);
+            releaseRecorder();
+            return false;
+        }
+    }
+
+    public void recPause() {
+        if (recorder != null) recorder.pause();
+    }
+
+    public void recResume() {
+        if (recorder != null) recorder.resume();
+    }
+
+    public int recLevel() {
+        return recorder == null ? 0 : recorder.getMaxAmplitude();
+    }
+
+    /** Devolve false se a gravação foi curta demais para gerar um arquivo. */
+    public boolean recStop() {
+        if (recorder == null) return false;
+        try {
+            recorder.stop();
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        } finally {
+            releaseRecorder();
+        }
+    }
+
+    private void releaseRecorder() {
+        if (recorder != null) recorder.release();
+        recorder = null;
+    }
+
+    public synchronized boolean play(String path) {
+        stopPlay();
+        try {
+            player = new MediaPlayer();
+            player.setDataSource(path);
+            player.prepare();
+            player.start();
+            return true;
+        } catch (Exception e) {
+            Log.e(TAG, "falha ao tocar", e);
+            stopPlay();
+            return false;
+        }
+    }
+
+    public synchronized void stopPlay() {
+        if (player != null) player.release();
+        player = null;
+    }
+
+    public synchronized int playPos() {
+        return player != null && player.isPlaying() ? player.getCurrentPosition() : -1;
+    }
+
+    @Override
+    protected void onStop() {
+        stopPlay();
+        super.onStop();
     }
 
     private native void nativeOnMediaPicked(String path, boolean isVideo);

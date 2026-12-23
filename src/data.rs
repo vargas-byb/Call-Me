@@ -21,7 +21,22 @@ pub struct Message {
     pub from_me: bool,
     pub text: String,
     pub ts: i64,
+    #[serde(default)]
+    pub edited: bool,
+    #[serde(default)]
+    pub audio: Option<Audio>,
 }
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Audio {
+    pub path: String,
+    pub secs: u32,
+    /// Alturas das ondas (0 a 100).
+    pub levels: Vec<u8>,
+}
+
+/// Mensagens somem depois de 7 dias.
+const MESSAGE_TTL: i64 = 7 * 24 * 60 * 60;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Chat {
@@ -103,6 +118,25 @@ impl Store {
 
     pub fn me(&self) -> &str {
         self.profile.as_ref().map(|p| p.name.as_str()).unwrap_or("")
+    }
+
+    /// Apaga mensagens vencidas (e seus áudios). Devolve `true` se apagou algo.
+    pub fn expire(&mut self) -> bool {
+        let limit = now() - MESSAGE_TTL;
+        let mut changed = false;
+        for chat in &mut self.chats {
+            chat.messages.retain(|m| {
+                let keep = m.ts > limit;
+                if !keep {
+                    changed = true;
+                    if let Some(a) = &m.audio {
+                        remove_media_file(&a.path);
+                    }
+                }
+                keep
+            });
+        }
+        changed
     }
 
     fn file(dir: &Path) -> PathBuf {

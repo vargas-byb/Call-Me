@@ -41,6 +41,24 @@ pub struct ChatUi {
     pub dialog_since: f64,
     /// Conversa e instante da última mensagem enviada (para animar o balão).
     pub sent: Option<(u64, f64)>,
+    /// Gravação de áudio em andamento.
+    pub rec: Option<Recording>,
+    /// Caminho do áudio que está tocando.
+    pub playing: Option<String>,
+    /// Posição da mensagem com o menu aberto / em edição.
+    pub menu: Option<usize>,
+    pub editing: Option<usize>,
+    pub emoji_open: bool,
+    pub emoji_tab: usize,
+}
+
+pub struct Recording {
+    pub path: String,
+    pub levels: Vec<u8>,
+    pub paused: bool,
+    pub secs: f64,
+    pub last_tick: f64,
+    pub last_sample: f64,
 }
 
 #[derive(Default)]
@@ -89,6 +107,7 @@ pub struct CallMeApp {
     pub data_dir: PathBuf,
     pub dirty: bool,
     last_change: Instant,
+    last_expire: Instant,
     pub name_input: String,
     pub name_error: bool,
     pub name_focused: bool,
@@ -112,8 +131,9 @@ pub struct CallMeApp {
 
 impl CallMeApp {
     pub fn new(data_dir: PathBuf) -> Self {
-        let store = Store::load(&data_dir);
-        Self {
+        let mut store = Store::load(&data_dir);
+        let expired = store.expire();
+        let mut app = Self {
             store,
             data_dir,
             dirty: false,
@@ -136,7 +156,12 @@ impl CallMeApp {
             nav_since: -10.0,
             welcome: None,
             back_requested: false,
+            last_expire: Instant::now(),
+        };
+        if expired {
+            app.save_now();
         }
+        app
     }
 
     pub fn mark_dirty(&mut self) {
@@ -480,13 +505,30 @@ impl CallMeApp {
             self.chat.new_dialog = false;
             return;
         }
+        if self.chat.menu.take().is_some() {
+            return;
+        }
+        if std::mem::take(&mut self.chat.emoji_open) {
+            return;
+        }
+        if self.chat.rec.is_some() {
+            self.cancel_recording();
+            return;
+        }
+        if self.chat.editing.take().is_some() {
+            self.chat.draft.clear();
+            return;
+        }
         if self.me.confirm_reset {
             self.me.confirm_reset = false;
             return;
         }
         if self.in_detail_view() {
             match self.tab {
-                Tab::Chats => self.chat.open = None,
+                Tab::Chats => {
+                    self.leave_chat();
+                    self.chat.open = None;
+                }
                 Tab::Notes => self.close_note(),
                 Tab::Me => self.close_profile_editor(),
                 Tab::Media => self.close_compose(),
@@ -501,6 +543,7 @@ impl CallMeApp {
 
     /// Apaga tudo e volta para a tela do nome.
     pub fn reset_all(&mut self) {
+        self.leave_chat();
         let _ = std::fs::remove_dir_all(self.data_dir.join("media"));
         self.store = Store::default();
         self.chat = ChatUi::default();
@@ -528,6 +571,15 @@ impl eframe::App for CallMeApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.last_expire.elapsed() >= Duration::from_secs(60) {
+            self.last_expire = Instant::now();
+            if self.store.expire() {
+                // As posições mudaram.
+                self.chat.menu = None;
+                self.chat.editing = None;
+                self.mark_dirty();
+            }
+        }
         if let Some(p) = platform::take_picked() {
             self.on_picked(p);
         }
@@ -564,7 +616,7 @@ impl eframe::App for CallMeApp {
         platform::sync_keyboard(wants, focus, tapped);
         if wants {
             // O texto do teclado virtual não acorda o app; é preciso consultar.
-            ctx.request_repaint_after(Duration::from_millis(30));
+            ctx.request_repaint_after(Duration::from_millis(60));
         }
         if self.dirty {
             ctx.request_repaint_after(Duration::from_millis(600));
