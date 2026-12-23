@@ -114,6 +114,16 @@ public class MainActivity extends GameActivity {
         });
     }
 
+    /** Chamado pelo Rust: abre o menu "compartilhar" (que também permite copiar). */
+    public void shareText(final String text) {
+        runOnUiThread(() -> {
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType("text/plain");
+            intent.putExtra(Intent.EXTRA_TEXT, text);
+            startActivity(Intent.createChooser(intent, "Meu código Call-Me"));
+        });
+    }
+
     private void importMedia(final Uri uri, final boolean square) {
         new Thread(() -> {
             boolean video = false;

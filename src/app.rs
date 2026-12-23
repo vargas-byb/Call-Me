@@ -11,7 +11,8 @@ use eframe::egui::{
 
 use crate::{
     anim,
-    data::{self, MediaKind, MediaRef, Store},
+    data::{self, Chat, MediaKind, MediaRef, Message, Store},
+    net::{self, Net},
     platform::{self, Picked},
     theme::{self, Icon},
 };
@@ -38,6 +39,8 @@ pub struct ChatUi {
     pub draft: String,
     pub new_dialog: bool,
     pub new_name: String,
+    pub new_code: String,
+    pub code_error: bool,
     pub dialog_since: f64,
     /// Conversa e instante da última mensagem enviada (para animar o balão).
     pub sent: Option<(u64, f64)>,
@@ -129,6 +132,10 @@ pub struct CallMeApp {
     nav_since: f64,
     welcome: Option<f64>,
     back_requested: bool,
+    net: Option<Net>,
+    pub my_code: Option<String>,
+    pub net_status: Option<String>,
+    window_focused: bool,
 }
 
 impl CallMeApp {
@@ -165,11 +172,104 @@ impl CallMeApp {
             welcome,
             back_requested: false,
             last_expire: Instant::now(),
+            net: None,
+            my_code: None,
+            net_status: None,
+            window_focused: true,
         };
         if expired {
             app.save_now();
         }
         app
+    }
+
+    /// Liga a rede depois que a pessoa escolhe o nome e trata o que chegou.
+    fn poll_net(&mut self, ctx: &egui::Context) {
+        if self.net.is_none() {
+            if self.store.profile.is_none() {
+                return;
+            }
+            self.net = Net::start(&self.data_dir, ctx.clone());
+            self.window_focused = true;
+        }
+        let Some(net) = &self.net else { return };
+        let focused = ctx.input(|i| i.focused);
+        if focused != self.window_focused {
+            self.window_focused = focused;
+            net.send(net::Command::Active(focused));
+        }
+        let events: Vec<net::Event> = net.events.try_iter().collect();
+        for event in events {
+            match event {
+                net::Event::Ready { code } => {
+                    self.my_code = Some(code);
+                    self.resend_pending();
+                }
+                net::Event::Status(s) => self.net_status = s,
+                net::Event::Received(list) => self.on_received(list),
+                net::Event::Delivered(ids) => {
+                    for m in self.store.chats.iter_mut().flat_map(|c| &mut c.messages) {
+                        if m.from_me && ids.contains(&m.id) {
+                            m.pending = false;
+                        }
+                    }
+                    self.save_now();
+                    self.confirm(Vec::new(), ids);
+                }
+            }
+        }
+    }
+
+    fn confirm(&self, incoming: Vec<String>, delivered: Vec<String>) {
+        if let Some(net) = &self.net {
+            net.send(net::Command::Confirm { incoming, delivered });
+        }
+    }
+
+    fn on_received(&mut self, list: Vec<net::Incoming>) {
+        let mut ids = Vec::new();
+        for m in list {
+            ids.push(m.id.clone());
+            let found = self.store.chats.iter().position(|c| c.peer.as_deref() == Some(m.from.as_str()));
+            let i = match found {
+                Some(i) => i,
+                None => {
+                    let id = self.store.new_id();
+                    let name = if m.name.trim().is_empty() { "Sem nome".into() } else { m.name };
+                    self.store.chats.push(Chat { id, name, messages: Vec::new(), peer: Some(m.from) });
+                    self.store.chats.len() - 1
+                }
+            };
+            let messages = &mut self.store.chats[i].messages;
+            if !messages.iter().any(|x| !x.from_me && x.id == m.id) {
+                messages.push(Message { from_me: false, text: m.text, ts: m.ts, edited: false, audio: None, id: m.id, pending: false });
+            }
+        }
+        // Grava antes de confirmar, para nada se perder se o app fechar.
+        self.save_now();
+        self.confirm(ids, Vec::new());
+    }
+
+    pub fn send_to_peer(&self, peer: &str, m: &Message) {
+        if let Some(net) = &self.net {
+            net.send(net::Command::Send {
+                id: m.id.clone(),
+                to: peer.to_string(),
+                name: self.store.me().to_string(),
+                text: m.text.clone(),
+                ts: m.ts,
+            });
+        }
+    }
+
+    /// A fila ignora ids repetidos, então reenviar ao abrir o app é seguro.
+    fn resend_pending(&self) {
+        for c in &self.store.chats {
+            let Some(peer) = &c.peer else { continue };
+            for m in c.messages.iter().filter(|m| m.pending) {
+                self.send_to_peer(peer, m);
+            }
+        }
     }
 
     pub fn mark_dirty(&mut self) {
@@ -556,6 +656,14 @@ impl CallMeApp {
     /// Apaga tudo e volta para a tela do nome.
     pub fn reset_all(&mut self) {
         self.leave_chat();
+        if let Some(net) = self.net.take() {
+            net.wipe();
+        }
+        for f in ["secure.json", "secure.tmp"] {
+            let _ = std::fs::remove_file(self.data_dir.join(f));
+        }
+        self.my_code = None;
+        self.net_status = None;
         let _ = std::fs::remove_dir_all(self.data_dir.join("media"));
         self.store = Store::default();
         self.chat = ChatUi::default();
@@ -604,6 +712,7 @@ impl eframe::App for CallMeApp {
             self.back_requested = true;
             ctx.request_repaint();
         }
+        self.poll_net(ctx);
         let scale = self.store.scale();
         if (scale - self.applied_scale).abs() > 0.001 {
             ctx.set_zoom_factor(scale);

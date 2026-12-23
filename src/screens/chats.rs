@@ -10,6 +10,7 @@ use crate::{
     app::CallMeApp,
     data::{self, Chat, Message},
     platform,
+    net,
     theme::{self, Icon},
 };
 
@@ -25,6 +26,14 @@ impl CallMeApp {
 
         let title = format!("Olá, {}", self.store.me());
         self.header(ui, &title);
+        if let Some(status) = &self.net_status {
+            Panel::top("net_status")
+                .show_separator_line(false)
+                .frame(Frame::new().fill(theme::SURFACE).inner_margin(Margin::symmetric(18, 8)))
+                .show(ui, |ui| {
+                    ui.add(egui::Label::new(theme::muted(status.clone())).wrap());
+                });
+        }
 
         let mut open = None;
         let area = egui::CentralPanel::default()
@@ -64,6 +73,8 @@ impl CallMeApp {
             self.chat.new_dialog = true;
             self.chat.dialog_since = anim::now(ui.ctx());
             self.chat.new_name.clear();
+            self.chat.new_code.clear();
+            self.chat.code_error = false;
         }
         if let Some(id) = open {
             self.leave_chat();
@@ -83,7 +94,12 @@ impl CallMeApp {
             ui.set_width(width);
             ui.label(RichText::new("Nova conversa").size(22.0).strong());
             ui.add_space(6.0);
-            ui.label(theme::muted("Com quem você quer conversar?"));
+            ui.label(theme::muted("Peça o código Call-Me da pessoa (aba Você)."));
+            ui.add_space(8.0);
+            theme::pill_input(ui, "new_chat_code", &mut self.chat.new_code, "Código Call-Me", width, 50.0, 48);
+            if self.chat.code_error {
+                ui.label(theme::muted("Código inválido. São 32 letras e números."));
+            }
             ui.add_space(8.0);
             let r = theme::pill_input(ui, "new_chat_name", &mut self.chat.new_name, "Nome do contato", width, 50.0, 30);
             if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -112,11 +128,25 @@ impl CallMeApp {
             self.chat.new_dialog = false;
         }
         if create && !self.chat.new_name.trim().is_empty() {
-            let id = self.store.new_id();
-            self.store.chats.push(Chat {
-                id,
-                name: self.chat.new_name.trim().to_string(),
-                messages: Vec::new(),
+            let typed = self.chat.new_code.trim();
+            let peer = net::parse_code(typed);
+            // Código vazio cria uma conversa só neste aparelho.
+            if !typed.is_empty() && (peer.is_none() || peer == self.my_code) {
+                self.chat.code_error = true;
+                return;
+            }
+            let existing = peer.as_ref().and_then(|p| {
+                self.store.chats.iter().find(|c| c.peer.as_ref() == Some(p)).map(|c| c.id)
+            });
+            let id = existing.unwrap_or_else(|| {
+                let id = self.store.new_id();
+                self.store.chats.push(Chat {
+                    id,
+                    name: self.chat.new_name.trim().to_string(),
+                    messages: Vec::new(),
+                    peer,
+                });
+                id
             });
             self.chat.new_dialog = false;
             self.leave_chat();
@@ -131,6 +161,12 @@ impl CallMeApp {
             return;
         };
         let name = self.store.chats[idx].name.clone();
+        let peer = self.store.chats[idx].peer.clone();
+        // O começo do código ajuda a distinguir nomes iguais.
+        let subtitle = match &peer {
+            Some(p) => format!("cifrada · {}", &net::pretty_code(p)[..9]),
+            None => "só neste aparelho".to_string(),
+        };
 
         let mut back = false;
         Panel::top("chat_header")
@@ -142,7 +178,10 @@ impl CallMeApp {
                         back = true;
                     }
                     theme::avatar(ui, &name, None, 40.0);
-                    ui.add(egui::Label::new(RichText::new(&name).size(19.0).strong()).truncate());
+                    ui.vertical(|ui| {
+                        ui.add(egui::Label::new(RichText::new(&name).size(19.0).strong()).truncate());
+                        ui.label(RichText::new(&subtitle).size(12.0).color(theme::MUTED));
+                    });
                 });
                 let r = ui.max_rect();
                 ui.painter().hline(
@@ -165,7 +204,11 @@ impl CallMeApp {
                     ui.vertical_centered(|ui| {
                         ui.label(theme::muted("Escreva a primeira mensagem."));
                         ui.label(
-                            RichText::new("Ficam só neste aparelho e somem após 7 dias.")
+                            RichText::new(if peer.is_some() {
+                                "Criptografia de ponta a ponta. Somem após 7 dias."
+                            } else {
+                                "Conversa sem código: fica só neste aparelho."
+                            })
                                 .size(13.0)
                                 .color(theme::MUTED),
                         );
@@ -303,6 +346,9 @@ fn bubble(ui: &mut Ui, m: &Message, pop: Option<f64>, playing: Option<f32>) -> O
         .painter()
         .layout(m.text.clone(), FontId::proportional(17.0), text_color, max_text_w);
     let mut stamp = data::time_ago(m.ts);
+    if m.pending {
+        stamp = "enviando…".to_string();
+    }
     if m.edited {
         stamp = format!("editada · {stamp}");
     }

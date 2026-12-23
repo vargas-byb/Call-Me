@@ -38,7 +38,7 @@
 | 📐 **Tela adaptável** | Respeita barra de status, recorte da câmera, botões do sistema e teclado |
 
 > [!IMPORTANT]
-> Hoje tudo fica salvo **somente no aparelho**. As mensagens e publicações ainda não são enviadas a outras pessoas.
+> Mensagens de texto vão para outras pessoas com **criptografia de ponta a ponta** (Olm, via `vodozemac`), pelo código Call-Me. Publicações e anotações continuam só no aparelho. O histórico salvo no aparelho não é cifrado pelo app, e não há aviso de mensagem com o app fechado.
 
 ## 📥 Instalação
 
@@ -93,6 +93,20 @@ cargo run
 
 Escolher e abrir fotos ou vídeos só funciona no Android.
 
+### Servidor de mensagens
+
+Fica em `server/` (Cloudflare Workers). Ele só guarda chaves públicas e mensagens cifradas.
+
+```bash
+cd server
+npx wrangler dev      # teste local
+npx wrangler deploy   # publicar
+```
+
+O APK usa o servidor `https://call-me-relay.eltin777dogeras.workers.dev`. Para usar outro, crie a variável `CALL_ME_SERVER` em **Settings → Secrets and variables → Actions → Variables** e gere o APK de novo.
+
+Testes: `CALL_ME_TEST_SERVER=http://127.0.0.1:8787 cargo test -- --include-ignored`
+
 ### Compilar o APK localmente
 
 Requer JDK 17, Gradle 8.14, Android SDK 36 e NDK 28.
@@ -109,7 +123,8 @@ O APK é gerado em `android/app/build/outputs/apk/release/`.
 
 ## 🗺 Próximos passos
 
-- [ ] Servidor com contas, para conversar com outras pessoas
+- [x] Mensagens de texto cifradas entre aparelhos
+- [ ] Notificações e cifragem do histórico no aparelho
 - [ ] Ver publicações e anotações de outros usuários
 - [ ] Ligações
 
