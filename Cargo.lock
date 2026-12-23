@@ -272,6 +272,7 @@ dependencies = [
  "eframe",
  "egui_extras",
  "env_logger",
+ "epaint",
  "image",
  "jni 0.21.1",
  "log",
@@ -950,6 +951,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "log",
  "peniko",
+ "png",
  "skrifa",
  "smallvec",
  "vello_common",
@@ -2665,6 +2667,7 @@ dependencies = [
  "guillotiere",
  "log",
  "peniko",
+ "png",
  "smallvec",
  "thiserror 2.0.21",
 ]
@@ -2680,6 +2683,7 @@ dependencies = [
  "fearless_simd_macros",
  "glifo",
  "hashbrown 0.17.2",
+ "png",
  "vello_common",
 ]
 

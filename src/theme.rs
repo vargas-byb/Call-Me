@@ -23,7 +23,34 @@ pub const BUBBLE_ME: Color32 = Color32::WHITE;
 pub const BUBBLE_ME_TEXT: Color32 = Color32::BLACK;
 pub const BUBBLE_THEM: Color32 = Color32::from_rgb(34, 34, 34);
 
+/// Fontes de emoji colorido do próprio aparelho, na ordem de preferência
+/// (a da Samsung primeiro; nos demais Android, a do Google).
+const EMOJI_FONTS: [&str; 2] = [
+    "/system/fonts/SamsungColorEmoji.ttf",
+    "/system/fonts/NotoColorEmoji.ttf",
+];
+
+/// Usa os emojis do sistema no lugar dos emojis em preto e branco do egui.
+/// Sem nenhuma dessas fontes (no computador, por exemplo), nada muda.
+fn use_system_emoji(ctx: &egui::Context) {
+    let Some(bytes) = EMOJI_FONTS.iter().find_map(|path| std::fs::read(path).ok()) else {
+        return;
+    };
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "emoji-sistema".to_owned(),
+        std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+    );
+    for names in fonts.families.values_mut() {
+        // Depois da fonte de texto (que continua dona de letras e números)
+        // e antes dos emojis embutidos.
+        names.insert(1.min(names.len()), "emoji-sistema".to_owned());
+    }
+    ctx.set_fonts(fonts);
+}
+
 pub fn apply(ctx: &egui::Context) {
+    use_system_emoji(ctx);
     let mut v = egui::Visuals::dark();
     v.panel_fill = BG;
     v.window_fill = SURFACE;
