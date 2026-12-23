@@ -9,8 +9,11 @@ use crate::{
     anim,
     app::CallMeApp,
     data::{self, Chat, Message},
+    platform,
     theme::{self, Icon},
 };
+
+const EMOJIS: &str = "😀😁😂😃😄😅😆😉😊😋😎😍😘😗😙😚😐😑😶😏😣😥😮😯😪😫😴😌😛😜😝😒😓😔😕😲😖😞😟😤😢😭😦😧😨😩😬😰😱😳😵😡😠😷😇😈👍👎👌👊✊✌✋👏🙌🙏💪👀❤💔💕💖💙💚💛💜🔥✨⭐🌟🎉🎊🎁🎂☕🍕🍔🍺⚽🏀🎮🎵🎶📷📱💻🚗✈🏠🌞🌙☔🐶🐱💯✅❌❓❗";
 
 impl CallMeApp {
     pub fn ui_chats(&mut self, ui: &mut Ui) {
@@ -69,6 +72,38 @@ impl CallMeApp {
             self.chat.draft.clear();
         }
         self.new_chat_dialog(ui);
+    }
+
+    fn start_recording(&mut self, now: f64) {
+        let dir = self.data_dir.join("media");
+        let path = dir.join(format!("a{}-{}.m4a", data::now(), self.store.new_id()));
+        let path = path.to_string_lossy().into_owned();
+        let result = std::fs::create_dir_all(&dir)
+            .map_err(|e| e.to_string())
+            .and_then(|_| platform::start_recording(&path));
+        match result {
+            Ok(()) => {
+                self.chat.recording = Some((path, now));
+                self.chat.emoji = false;
+                self.chat.status = None;
+            }
+            Err(e) => self.chat.status = Some(e),
+        }
+    }
+
+    pub fn cancel_recording(&mut self) {
+        if let Some((path, _)) = self.chat.recording.take() {
+            platform::stop_recording();
+            data::remove_media_file(&path);
+        }
+    }
+
+    pub fn leave_chat(&mut self) {
+        self.cancel_recording();
+        platform::stop_audio();
+        self.chat.emoji = false;
+        self.chat.status = None;
+        self.chat.open = None;
     }
 
     fn new_chat_dialog(&mut self, ui: &mut Ui) {
@@ -152,23 +187,87 @@ impl CallMeApp {
             });
 
         let mut send = false;
+        let mut voice = None;
+        if self.chat.emoji {
+            Panel::bottom("emoji_panel")
+                .show_separator_line(false)
+                .frame(Frame::new().fill(theme::SURFACE).inner_margin(Margin::same(8)))
+                .show(ui, |ui| {
+                    ScrollArea::vertical().max_height(210.0).min_scrolled_height(210.0).show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+                            for c in EMOJIS.chars() {
+                                if !ui.fonts_mut(|f| f.has_glyph(&FontId::proportional(28.0), c)) {
+                                    continue;
+                                }
+                                let b = egui::Button::new(RichText::new(c.to_string()).size(28.0)).frame(false);
+                                if ui.add_sized(vec2(44.0, 44.0), b).clicked() {
+                                    self.chat.draft.push(c);
+                                }
+                            }
+                        });
+                    });
+                });
+        }
+
         Panel::bottom("chat_input")
             .show_separator_line(false)
             .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(10, 8)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    if let Some((path, since)) = self.chat.recording.clone() {
+                        if theme::icon_button(ui, Icon::Trash, 44.0, None, theme::DANGER).clicked() {
+                            self.cancel_recording();
+                            return;
+                        }
+                        let secs = (anim::now(ui.ctx()) - since).max(0.0) as u32;
+                        let w = ui.available_width() - 48.0 - ui.spacing().item_spacing.x;
+                        let (rect, _) = ui.allocate_exact_size(vec2(w, 48.0), Sense::hover());
+                        let blink = (anim::now(ui.ctx()) * 4.0).sin() as f32 * 0.35 + 0.65;
+                        ui.painter().circle_filled(rect.left_center() + vec2(16.0, 0.0), 6.0, theme::DANGER.gamma_multiply(blink));
+                        ui.painter().text(
+                            rect.left_center() + vec2(32.0, 0.0),
+                            egui::Align2::LEFT_CENTER,
+                            format!("Gravando {}:{:02}", secs / 60, secs % 60),
+                            FontId::proportional(16.0),
+                            theme::TEXT,
+                        );
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+                        if theme::icon_button(ui, Icon::Send, 48.0, Some(theme::ACCENT), theme::ON_ACCENT).clicked() {
+                            self.chat.recording = None;
+                            if platform::stop_recording() {
+                                voice = Some((path, secs.max(1)));
+                            } else {
+                                data::remove_media_file(&path);
+                                self.chat.status = Some("Áudio muito curto.".into());
+                            }
+                        }
+                        return;
+                    }
+                    let face = if self.chat.emoji { theme::ACCENT } else { theme::MUTED };
+                    let toggle = theme::icon_button(ui, Icon::Smile, 44.0, None, face).clicked();
                     let w = ui.available_width() - 48.0 - ui.spacing().item_spacing.x;
                     let r = theme::pill_input(ui, "chat_draft", &mut self.chat.draft, "Mensagem", w, 48.0, 2000);
+                    if toggle {
+                        self.chat.emoji = !self.chat.emoji;
+                        r.surrender_focus();
+                    } else if r.gained_focus() {
+                        self.chat.emoji = false;
+                    }
                     let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                     let can = !self.chat.draft.trim().is_empty();
-                    let fill = if can { theme::ACCENT } else { theme::SURFACE_HI };
-                    let fg = if can { theme::ON_ACCENT } else { theme::MUTED };
-                    let clicked = theme::icon_button(ui, Icon::Send, 48.0, Some(fill), fg).clicked();
+                    let icon = if can { Icon::Send } else { Icon::Mic };
+                    let clicked = theme::icon_button(ui, icon, 48.0, Some(theme::ACCENT), theme::ON_ACCENT).clicked();
                     if can && (clicked || enter) {
                         send = true;
                         r.request_focus();
+                    } else if clicked {
+                        self.start_recording(anim::now(ui.ctx()));
                     }
                 });
+                if let Some(msg) = &self.chat.status {
+                    ui.label(RichText::new(msg).size(13.0).color(theme::MUTED));
+                }
             });
 
         egui::CentralPanel::default()
@@ -214,13 +313,26 @@ impl CallMeApp {
                 from_me: true,
                 text,
                 ts: data::now(),
+                audio: None,
+                secs: 0,
             });
             self.chat.sent = Some((id, anim::now(ui.ctx())));
             self.mark_dirty();
             ui.ctx().request_repaint();
         }
+        if let Some((path, secs)) = voice {
+            self.store.chats[idx].messages.push(Message {
+                from_me: true,
+                text: String::new(),
+                ts: data::now(),
+                audio: Some(path),
+                secs,
+            });
+            self.chat.sent = Some((id, anim::now(ui.ctx())));
+            self.mark_dirty();
+        }
         if back {
-            self.chat.open = None;
+            self.leave_chat();
         }
     }
 }
@@ -265,6 +377,7 @@ fn chat_row(ui: &mut Ui, chat: &Chat) -> egui::Response {
         right - x - tw - 10.0,
     );
     let preview = match last {
+        Some(m) if m.audio.is_some() => format!("Áudio {}:{:02}", m.secs / 60, m.secs % 60),
         Some(m) if m.from_me => format!("Você: {}", m.text),
         Some(m) => m.text.clone(),
         None => "Toque para escrever".to_string(),
@@ -280,11 +393,44 @@ fn chat_row(ui: &mut Ui, chat: &Chat) -> egui::Response {
     resp
 }
 
+fn voice_bubble(ui: &mut Ui, m: &Message, path: &str) {
+    let w = (ui.available_width() * 0.72).min(280.0);
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::hover());
+    let x = if m.from_me { row.right() - w } else { row.left() };
+    let rect = egui::Rect::from_min_size(egui::pos2(x, row.top()), vec2(w, 62.0));
+    ui.painter().rect_filled(rect, CornerRadius::same(18), if m.from_me { theme::BUBBLE_ME } else { theme::BUBBLE_THEM });
+    let c = rect.left_center() + vec2(28.0, 0.0);
+    theme::paint_icon(ui, Icon::Play, c, 20.0, theme::TEXT);
+    let start = rect.left() + 54.0;
+    let bars = ((w - 70.0) / 6.0) as usize;
+    let seed = m.ts as usize;
+    for i in 0..bars {
+        let h = 5.0 + ((i * 7 + seed) * 13 % 19) as f32;
+        let bar = egui::Rect::from_center_size(egui::pos2(start + i as f32 * 6.0, rect.center().y - 5.0), vec2(3.0, h));
+        ui.painter().rect_filled(bar, CornerRadius::same(2), theme::TEXT.gamma_multiply(0.6));
+    }
+    ui.painter().text(
+        egui::pos2(start, rect.bottom() - 6.0),
+        egui::Align2::LEFT_BOTTOM,
+        format!("{}:{:02} · {}", m.secs / 60, m.secs % 60, data::time_ago(m.ts)),
+        FontId::proportional(11.0),
+        theme::TEXT.gamma_multiply(0.7),
+    );
+    if ui.interact(rect, ui.scope_id().with(("voice", path)), Sense::click()).clicked() {
+        platform::play_audio(path);
+    }
+    ui.add_space(4.0);
+}
+
 fn bubble(ui: &mut Ui, m: &Message, pop: Option<f64>) {
+    if let Some(path) = &m.audio {
+        voice_bubble(ui, m, path);
+        return;
+    }
     let avail = ui.available_width();
     let max_text_w = (avail * 0.78 - 26.0).max(60.0);
     let (text_color, time_color) = if m.from_me {
-        (theme::BUBBLE_ME_TEXT, egui::Color32::from_gray(110))
+        (theme::BUBBLE_ME_TEXT, egui::Color32::from_gray(180))
     } else {
         (theme::TEXT, theme::MUTED)
     };

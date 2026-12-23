@@ -4,7 +4,7 @@
 
 # Call-Me
 
-**Conversas, mídias e anotações em um só app, num visual todo em preto e branco.**
+**Conversas, mídias e anotações em um só app, num visual escuro com verde.**
 
 [![Gerar APK](https://github.com/vargas-byb/Call-Me/actions/workflows/android.yml/badge.svg)](https://github.com/vargas-byb/Call-Me/actions/workflows/android.yml)
 ![Android 9+](https://img.shields.io/badge/Android-9%2B-000000?logo=android&logoColor=white)

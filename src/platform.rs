@@ -278,6 +278,49 @@ mod android {
         })
     }
 
+    pub fn start_recording(path: &str) -> Result<(), String> {
+        let mut ok = false;
+        with_activity(|env, activity| {
+            let p = env.new_string(path)?;
+            ok = env
+                .call_method(activity, "startRecording", "(Ljava/lang/String;)Z", &[JValue::Object(&p)])?
+                .z()?;
+            Ok(())
+        })?;
+        if ok {
+            Ok(())
+        } else {
+            Err("Permita o uso do microfone e toque de novo.".into())
+        }
+    }
+
+    pub fn stop_recording() -> bool {
+        let mut ok = false;
+        let res = with_activity(|env, activity| {
+            ok = env.call_method(activity, "stopRecording", "()Z", &[])?.z()?;
+            Ok(())
+        });
+        res.is_ok() && ok
+    }
+
+    pub fn play_audio(path: &str) {
+        let res = with_activity(|env, activity| {
+            let p = env.new_string(path)?;
+            env.call_method(activity, "playAudio", "(Ljava/lang/String;)V", &[JValue::Object(&p)])
+                .map(|_| ())
+        });
+        if let Err(e) = res {
+            log::warn!("{e}");
+        }
+    }
+
+    pub fn stop_audio() {
+        let res = with_activity(|env, activity| env.call_method(activity, "stopAudio", "()V", &[]).map(|_| ()));
+        if let Err(e) = res {
+            log::warn!("{e}");
+        }
+    }
+
     /// Chamado pela `MainActivity` (Java) quando a mídia escolhida já foi copiada
     /// para a pasta do app.
     #[no_mangle]
@@ -297,7 +340,7 @@ mod android {
 }
 
 #[cfg(target_os = "android")]
-pub use android::set_app;
+pub use android::{play_audio, set_app, start_recording, stop_audio, stop_recording};
 
 #[cfg(target_os = "android")]
 pub fn request_pick(mode: PickMode, square: bool) -> Result<(), String> {
@@ -320,3 +363,19 @@ pub fn request_pick(_mode: PickMode, _square: bool) -> Result<(), String> {
 pub fn open_media(_path: &str, _is_video: bool) -> Result<(), String> {
     Err("Abrir mídia só funciona no Android.".into())
 }
+
+#[cfg(not(target_os = "android"))]
+pub fn start_recording(_path: &str) -> Result<(), String> {
+    Err("Gravar áudio só funciona no Android.".into())
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn stop_recording() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn play_audio(_path: &str) {}
+
+#[cfg(not(target_os = "android"))]
+pub fn stop_audio() {}

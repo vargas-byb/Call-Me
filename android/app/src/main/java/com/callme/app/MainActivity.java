@@ -1,6 +1,10 @@
 package com.callme.app;
 
+import android.Manifest;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.media.MediaPlayer;
+import android.media.MediaRecorder;
 import android.graphics.Bitmap;
 import android.graphics.ImageDecoder;
 import android.net.Uri;
@@ -108,6 +112,77 @@ public class MainActivity extends GameActivity {
                 Toast.makeText(this, "Não foi possível abrir este arquivo.", Toast.LENGTH_SHORT).show();
             }
         });
+    }
+
+    private MediaRecorder recorder;
+    private MediaPlayer player;
+
+    /** Começa a gravar. Devolve false se ainda falta a permissão ou se falhar. */
+    public boolean startRecording(String path) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1));
+            return false;
+        }
+        stopAudio();
+        try {
+            recorder = new MediaRecorder();
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            recorder.setAudioSamplingRate(44100);
+            recorder.setAudioEncodingBitRate(64000);
+            recorder.setOutputFile(path);
+            recorder.prepare();
+            recorder.start();
+            return true;
+        } catch (Exception e) {
+            Log.e(TAG, "não foi possível gravar", e);
+            stopRecording();
+            return false;
+        }
+    }
+
+    public boolean stopRecording() {
+        if (recorder == null) {
+            return false;
+        }
+        boolean ok = true;
+        try {
+            recorder.stop();
+        } catch (RuntimeException e) {
+            ok = false; // gravação curta demais
+        }
+        recorder.release();
+        recorder = null;
+        return ok;
+    }
+
+    public synchronized void playAudio(String path) {
+        stopAudio();
+        try {
+            player = new MediaPlayer();
+            player.setDataSource(path);
+            player.setOnCompletionListener(p -> stopAudio());
+            player.prepare();
+            player.start();
+        } catch (Exception e) {
+            Log.e(TAG, "não foi possível tocar o áudio", e);
+            stopAudio();
+        }
+    }
+
+    public synchronized void stopAudio() {
+        if (player != null) {
+            player.release();
+            player = null;
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        stopRecording();
+        stopAudio();
+        super.onStop();
     }
 
     private void importMedia(final Uri uri, final boolean square) {

@@ -21,6 +21,11 @@ pub struct Message {
     pub from_me: bool,
     pub text: String,
     pub ts: i64,
+    /// Mensagem de voz: arquivo gravado e duração em segundos.
+    #[serde(default)]
+    pub audio: Option<String>,
+    #[serde(default)]
+    pub secs: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone)]

@@ -28,9 +28,7 @@ impl CallMeApp {
                     // Logo: círculo branco com balão de conversa.
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(84.0, 84.0), egui::Sense::hover());
                     let grow = anim::spring(anim::progress(ui.ctx(), since + 0.1, 0.9));
-                    anim::rings(ui, rect.center(), 42.0 * grow);
-                    ui.painter().circle_filled(rect.center(), 42.0 * grow, theme::ACCENT);
-                    theme::paint_icon(ui, theme::Icon::Chat, rect.center(), 44.0 * grow, theme::ON_ACCENT);
+                    crate::three::bubble(ui, rect.center(), 52.0 * grow);
                     ui.add_space(28.0);
 
                     anim::reveal(ui, since, 4, |ui| {
