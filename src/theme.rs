@@ -23,16 +23,37 @@ pub const BUBBLE_ME: Color32 = Color32::WHITE;
 pub const BUBBLE_ME_TEXT: Color32 = Color32::BLACK;
 pub const BUBBLE_THEM: Color32 = Color32::from_gray(34);
 
-pub fn apply(ctx: &egui::Context) {
-    // Inter na frente; as fontes padrão continuam como reserva (emojis).
+/// Fontes de emoji colorido do próprio aparelho, na ordem de preferência
+/// (a da Samsung primeiro; nos demais Android, a do Google).
+const EMOJI_FONTS: [&str; 2] = [
+    "/system/fonts/SamsungColorEmoji.ttf",
+    "/system/fonts/NotoColorEmoji.ttf",
+];
+
+/// Inter na frente, depois os emojis coloridos do aparelho (se houver) e, como
+/// reserva, as fontes padrão do egui.
+fn setup_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
         "inter".into(),
         std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../assets/Inter.ttf"))),
     );
     fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "inter".into());
+    if let Some(bytes) = EMOJI_FONTS.iter().find_map(|path| std::fs::read(path).ok()) {
+        fonts.font_data.insert(
+            "emoji-sistema".into(),
+            std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+        );
+        for names in fonts.families.values_mut() {
+            // Depois da fonte de texto e antes dos emojis embutidos.
+            names.insert(1.min(names.len()), "emoji-sistema".into());
+        }
+    }
     ctx.set_fonts(fonts);
+}
 
+pub fn apply(ctx: &egui::Context) {
+    setup_fonts(ctx);
     let mut v = egui::Visuals::dark();
     v.panel_fill = BG;
     v.window_fill = SURFACE;
