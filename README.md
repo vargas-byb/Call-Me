@@ -29,8 +29,8 @@
 
 | | |
 |---|---|
-| 💬 **Conversas** | Lista e chat no estilo WhatsApp, com as mais recentes no topo |
-| 🖼️ **Mídias** | Feed com foto ou vídeo, título, legenda e curtidas |
+| 💬 **Conversas** | Chat com áudio (pausar, excluir, enviar), emojis por categoria, editar e apagar; mensagens somem após 7 dias |
+| 🖼️ **Mídias** | Feed com foto, GIF ou vídeo, título, legenda e curtidas |
 | 📝 **Anotações** | Bloco de notas em que só o dono e os editores adicionados alteram |
 | 📞 **Ligações** | Em breve |
 | 👤 **Perfil** | Foto, nome, bio e quatro tamanhos de texto |

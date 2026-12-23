@@ -208,6 +208,10 @@ pub enum Icon {
     Logout,
     Heart,
     HeartFilled,
+    Mic,
+    Play,
+    Pause,
+    Smile,
 }
 
 pub fn paint_icon(ui: &Ui, icon: Icon, center: Pos2, size: f32, color: Color32) {
@@ -348,6 +352,44 @@ pub fn paint_icon(ui: &Ui, icon: Icon, center: Pos2, size: f32, color: Color32) 
                 Stroke::NONE,
             ));
         }
+        Icon::Mic => {
+            let body = Rect::from_center_size(center + vec2(0.0, -s * 0.3), vec2(s * 0.8, s * 1.4));
+            p.rect_filled(body, CornerRadius::same((s * 0.4) as u8), color);
+            let pts = (0..=12)
+                .map(|i| {
+                    let a = (180.0 * i as f32 / 12.0).to_radians();
+                    center + vec2(a.cos() * s * 0.75, -s * 0.1 + a.sin() * s * 0.75)
+                })
+                .collect();
+            p.add(egui::Shape::line(pts, stroke));
+            p.line_segment([center + vec2(0.0, s * 0.65), center + vec2(0.0, s * 1.05)], stroke);
+        }
+        Icon::Play => {
+            p.add(egui::Shape::convex_polygon(
+                vec![center + vec2(-s * 0.6, -s), center + vec2(s, 0.0), center + vec2(-s * 0.6, s)],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Pause => {
+            for dx in [-0.45, 0.45] {
+                let r = Rect::from_center_size(center + vec2(s * dx, 0.0), vec2(s * 0.45, s * 1.8));
+                p.rect_filled(r, CornerRadius::same(1), color);
+            }
+        }
+        Icon::Smile => {
+            p.circle_stroke(center, s * 1.1, Stroke::new(2.0, color));
+            for dx in [-0.4, 0.4] {
+                p.circle_filled(center + vec2(s * dx, -s * 0.3), s * 0.14, color);
+            }
+            let pts = (0..=10)
+                .map(|i| {
+                    let a = (30.0 + 120.0 * i as f32 / 10.0).to_radians();
+                    center + vec2(a.cos(), a.sin()) * s * 0.62
+                })
+                .collect();
+            p.add(egui::Shape::line(pts, Stroke::new(2.0, color)));
+        }
         Icon::Trash => {
             let k = s * 0.8;
             p.line_segment([center + vec2(-k, -k * 0.6), center + vec2(k, -k * 0.6)], stroke);
@@ -408,6 +450,18 @@ pub fn fab(ui: &mut Ui, id: &str, area: Rect, since: f64) -> bool {
 pub fn pop_in(ctx: &egui::Context, layer: egui::LayerId, rect: Rect, since: f64) {
     let k = 0.8 + 0.2 * anim::spring(anim::progress(ctx, since, 0.5));
     ctx.set_transform_layer(layer, anim::scale_about(rect.center(), k));
+}
+
+/// Ondas de áudio; o que passa de `done` (0 a 1) fica apagado.
+pub fn paint_waves(ui: &Ui, rect: Rect, levels: &[u8], done: f32, color: Color32) {
+    let n = ((rect.width() / 5.0) as usize).max(1);
+    for i in 0..n {
+        let level = levels.get(i * levels.len() / n).copied().unwrap_or(0) as f32 / 100.0;
+        let h = 3.0 + level.min(1.0) * (rect.height() - 3.0);
+        let bar = Rect::from_center_size(pos2(rect.left() + 5.0 * i as f32 + 1.5, rect.center().y), vec2(3.0, h));
+        let c = if (i as f32 / n as f32) <= done { color } else { color.gamma_multiply(0.35) };
+        ui.painter().rect_filled(bar, CornerRadius::same(1), c);
+    }
 }
 
 // ------------------------------------------------------------------ avatar --

@@ -11,8 +11,8 @@ android {
     defaultConfig {
         applicationId 'com.callme.app'
         minSdk 28
-        // 34 mantém a janela "normal" (sem desenhar atrás das barras do sistema).
-        targetSdk 34
+        // As barras do sistema e o teclado são tratados na MainActivity.
+        targetSdk 35
         versionCode runNumber
         versionName "0.1.${runNumber}"
     }

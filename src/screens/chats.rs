@@ -9,6 +9,7 @@ use crate::{
     anim,
     app::CallMeApp,
     data::{self, Chat, Message},
+    platform,
     theme::{self, Icon},
 };
 
@@ -65,8 +66,8 @@ impl CallMeApp {
             self.chat.new_name.clear();
         }
         if let Some(id) = open {
+            self.leave_chat();
             self.chat.open = Some(id);
-            self.chat.draft.clear();
         }
         self.new_chat_dialog(ui);
     }
@@ -118,8 +119,8 @@ impl CallMeApp {
                 messages: Vec::new(),
             });
             self.chat.new_dialog = false;
+            self.leave_chat();
             self.chat.open = Some(id);
-            self.chat.draft.clear();
             self.mark_dirty();
         }
     }
@@ -151,26 +152,10 @@ impl CallMeApp {
                 );
             });
 
-        let mut send = false;
-        Panel::bottom("chat_input")
-            .show_separator_line(false)
-            .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(10, 8)))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let w = ui.available_width() - 48.0 - ui.spacing().item_spacing.x;
-                    let r = theme::pill_input(ui, "chat_draft", &mut self.chat.draft, "Mensagem", w, 48.0, 2000);
-                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                    let can = !self.chat.draft.trim().is_empty();
-                    let fill = if can { theme::ACCENT } else { theme::SURFACE_HI };
-                    let fg = if can { theme::ON_ACCENT } else { theme::MUTED };
-                    let clicked = theme::icon_button(ui, Icon::Send, 48.0, Some(fill), fg).clicked();
-                    if can && (clicked || enter) {
-                        send = true;
-                        r.request_focus();
-                    }
-                });
-            });
+        self.ui_composer(ui, idx);
 
+        let mut menu = None;
+        let mut play = None;
         egui::CentralPanel::default()
             .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(10, 0)))
             .show(ui, |ui| {
@@ -180,7 +165,7 @@ impl CallMeApp {
                     ui.vertical_centered(|ui| {
                         ui.label(theme::muted("Escreva a primeira mensagem."));
                         ui.label(
-                            RichText::new("As mensagens ficam salvas só neste aparelho por enquanto.")
+                            RichText::new("Ficam só neste aparelho e somem após 7 dias.")
                                 .size(13.0)
                                 .color(theme::MUTED),
                         );
@@ -198,28 +183,42 @@ impl CallMeApp {
                             let pop = sent.filter(|_| i + 1 == count);
                             // Ao abrir a conversa, as últimas entram em cascata.
                             let order = (i + 8).saturating_sub(count);
-                            if order > 0 && pop.is_none() {
-                                anim::reveal(ui, self.entered, order, |ui| bubble(ui, m, None));
+                            let playing = m
+                                .audio
+                                .as_ref()
+                                .filter(|a| self.chat.playing.as_ref() == Some(&a.path))
+                                .map(|a| platform::play_pos() as f32 / (a.secs.max(1) * 1000) as f32);
+                            let tap = if order > 0 && pop.is_none() {
+                                anim::reveal(ui, self.entered, order, |ui| bubble(ui, m, None, playing))
                             } else {
-                                bubble(ui, m, pop);
+                                bubble(ui, m, pop, playing)
+                            };
+                            match tap {
+                                Some(Tap::Menu) if m.from_me => menu = Some(i),
+                                Some(Tap::Play) => play = m.audio.as_ref().map(|a| a.path.clone()),
+                                _ => {}
                             }
                         }
                         ui.add_space(6.0);
                     });
             });
 
-        if send {
-            let text = std::mem::take(&mut self.chat.draft).trim().to_string();
-            self.store.chats[idx].messages.push(Message {
-                from_me: true,
-                text,
-                ts: data::now(),
-            });
-            self.chat.sent = Some((id, anim::now(ui.ctx())));
-            self.mark_dirty();
-            ui.ctx().request_repaint();
+        if menu.is_some() && self.chat.rec.is_none() {
+            self.chat.menu = menu;
+            self.chat.emoji_open = false;
         }
+        if let Some(path) = play {
+            self.toggle_audio(path);
+        }
+        if self.chat.playing.is_some() {
+            if platform::play_pos() < 0 {
+                self.chat.playing = None;
+            }
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+        }
+        self.message_menu(ui, idx);
         if back {
+            self.leave_chat();
             self.chat.open = None;
         }
     }
@@ -265,8 +264,14 @@ fn chat_row(ui: &mut Ui, chat: &Chat) -> egui::Response {
         right - x - tw - 10.0,
     );
     let preview = match last {
-        Some(m) if m.from_me => format!("Você: {}", m.text),
-        Some(m) => m.text.clone(),
+        Some(m) => {
+            let body = if m.audio.is_some() { "🎤 Áudio" } else { m.text.as_str() };
+            if m.from_me {
+                format!("Você: {body}")
+            } else {
+                body.to_string()
+            }
+        }
         None => "Toque para escrever".to_string(),
     };
     theme::paint_text_clipped(
@@ -280,7 +285,13 @@ fn chat_row(ui: &mut Ui, chat: &Chat) -> egui::Response {
     resp
 }
 
-fn bubble(ui: &mut Ui, m: &Message, pop: Option<f64>) {
+enum Tap {
+    Menu,
+    Play,
+}
+
+/// `playing` é o avanço (0 a 1) quando o áudio desta mensagem está tocando.
+fn bubble(ui: &mut Ui, m: &Message, pop: Option<f64>, playing: Option<f32>) -> Option<Tap> {
     let avail = ui.available_width();
     let max_text_w = (avail * 0.78 - 26.0).max(60.0);
     let (text_color, time_color) = if m.from_me {
@@ -291,14 +302,22 @@ fn bubble(ui: &mut Ui, m: &Message, pop: Option<f64>) {
     let text = ui
         .painter()
         .layout(m.text.clone(), FontId::proportional(17.0), text_color, max_text_w);
-    let time = ui.painter().layout_no_wrap(
-        data::time_ago(m.ts),
-        FontId::proportional(11.0),
-        time_color,
-    );
-    let inner_w = text.size().x.max(time.size().x);
-    let w = inner_w + 26.0;
-    let h = text.size().y + time.size().y + 8.0 + 14.0;
+    let mut stamp = data::time_ago(m.ts);
+    if m.edited {
+        stamp = format!("editada · {stamp}");
+    }
+    if let Some(a) = &m.audio {
+        stamp = format!("{} · {stamp}", clock(a.secs));
+    }
+    let time = ui
+        .painter()
+        .layout_no_wrap(stamp, FontId::proportional(11.0), time_color);
+    let body = match m.audio {
+        Some(_) => vec2(max_text_w.min(220.0), 36.0),
+        None => text.size(),
+    };
+    let w = body.x.max(time.size().x) + 26.0;
+    let h = body.y + time.size().y + 8.0 + 14.0;
 
     let (row, _) = ui.allocate_exact_size(vec2(avail, h), Sense::hover());
     let rect = if m.from_me {
@@ -306,6 +325,8 @@ fn bubble(ui: &mut Ui, m: &Message, pop: Option<f64>) {
     } else {
         egui::Rect::from_min_size(row.min, vec2(w, h))
     };
+    let resp = ui.interact(rect, ui.next_auto_id(), Sense::click());
+    ui.skip_ahead_auto_ids(1);
     let radius = if m.from_me {
         CornerRadius { nw: 18, ne: 18, sw: 18, se: 4 }
     } else {
@@ -315,8 +336,19 @@ fn bubble(ui: &mut Ui, m: &Message, pop: Option<f64>) {
     let grow = pop.map(|s| anim::spring(anim::progress(ui.ctx(), s, 0.6)));
     let start = anim::mark(ui);
     ui.painter().rect_filled(rect, radius, fill);
-    ui.painter()
-        .galley(rect.min + vec2(13.0, 7.0), text.clone(), text_color);
+    if let Some(a) = &m.audio {
+        let c = rect.min + vec2(27.0, 25.0);
+        let icon = if playing.is_some() { Icon::Pause } else { Icon::Play };
+        theme::paint_icon(ui, icon, c, 18.0, text_color);
+        let waves = egui::Rect::from_min_max(
+            rect.min + vec2(48.0, 9.0),
+            egui::pos2(rect.right() - 13.0, rect.top() + 41.0),
+        );
+        theme::paint_waves(ui, waves, &a.levels, playing.unwrap_or(1.0), text_color);
+    } else {
+        ui.painter()
+            .galley(rect.min + vec2(13.0, 7.0), text.clone(), text_color);
+    }
     ui.painter().galley(
         egui::pos2(rect.right() - 13.0 - time.size().x, rect.bottom() - 7.0 - time.size().y),
         time,
@@ -327,4 +359,15 @@ fn bubble(ui: &mut Ui, m: &Message, pop: Option<f64>) {
         anim::transform(ui, start, end, anim::scale_about(rect.right_bottom(), 0.3 + 0.7 * g));
     }
     ui.add_space(4.0);
+    if resp.long_touched() || resp.secondary_clicked() {
+        Some(Tap::Menu)
+    } else if resp.clicked() && m.audio.is_some() {
+        Some(Tap::Play)
+    } else {
+        None
+    }
+}
+
+pub fn clock(secs: u32) -> String {
+    format!("{}:{:02}", secs / 60, secs % 60)
 }
