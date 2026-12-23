@@ -89,7 +89,9 @@ impl CallMeApp {
             }
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             let typing = !self.chat.draft.trim().is_empty() || self.chat.editing.is_some();
-            let icon = if typing { Icon::Send } else { Icon::Mic };
+            // Áudio ainda não vai pela rede: em conversas com código, só texto.
+            let networked = self.store.chats[idx].peer.is_some();
+            let icon = if typing || networked { Icon::Send } else { Icon::Mic };
             let clicked =
                 theme::icon_button(ui, icon, 48.0, Some(theme::ACCENT), theme::ON_ACCENT).clicked();
             if typing && (clicked || enter) && !self.chat.draft.trim().is_empty() {
@@ -97,7 +99,7 @@ impl CallMeApp {
                 if !self.chat.emoji_open {
                     r.request_focus();
                 }
-            } else if !typing && clicked {
+            } else if !typing && !networked && clicked {
                 self.start_recording(ui.ctx());
             }
         });
@@ -112,7 +114,15 @@ impl CallMeApp {
                 m.text = text;
             }
         } else {
-            messages.push(Message { from_me: true, text, ts: data::now(), edited: false, audio: None });
+            let id = format!("{}-{}", data::now_nanos(), self.store.new_id());
+            let peer = self.store.chats[idx].peer.clone();
+            let message = Message { from_me: true, text, ts: data::now(), edited: false, audio: None, id, pending: peer.is_some() };
+            self.store.chats[idx].messages.push(message.clone());
+            // Grava antes de enviar: se o app fechar, a mensagem é reenviada.
+            self.save_now();
+            if let Some(p) = &peer {
+                self.send_to_peer(p, &message);
+            }
             self.chat.sent = self.chat.open.map(|id| (id, anim::now(ctx)));
         }
         self.mark_dirty();
@@ -190,6 +200,8 @@ impl CallMeApp {
                     ts: data::now(),
                     edited: false,
                     audio: Some(audio),
+                    id: String::new(),
+                    pending: false,
                 });
                 self.chat.sent = self.chat.open.map(|id| (id, now));
                 self.mark_dirty();
@@ -233,7 +245,7 @@ impl CallMeApp {
             self.chat.menu = None;
             return;
         };
-        let is_text = m.audio.is_none();
+        let is_text = m.audio.is_none() && self.store.chats[idx].peer.is_none();
         let (mut edit, mut delete, mut close) = (false, false, false);
         let width = (ui.ctx().content_rect().width() - 64.0).min(260.0);
         let modal = Modal::new(egui::Id::NULL.with("msg_menu")).show(ui.ctx(), |ui| {

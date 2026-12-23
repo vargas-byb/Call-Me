@@ -10,6 +10,7 @@ use crate::{
     app::CallMeApp,
     data::{self, Chat, Message},
     platform,
+    net,
     theme::{self, Icon},
 };
 
@@ -25,6 +26,14 @@ impl CallMeApp {
 
         let title = format!("Olá, {}", self.store.me());
         self.header(ui, &title);
+        if let Some(status) = &self.net_status {
+            Panel::top("net_status")
+                .show_separator_line(false)
+                .frame(Frame::new().fill(theme::SURFACE).inner_margin(Margin::symmetric(18, 8)))
+                .show(ui, |ui| {
+                    ui.add(egui::Label::new(theme::muted(status.clone())).wrap());
+                });
+        }
 
         let mut open = None;
         let area = egui::CentralPanel::default()
@@ -64,6 +73,8 @@ impl CallMeApp {
             self.chat.new_dialog = true;
             self.chat.dialog_since = anim::now(ui.ctx());
             self.chat.new_name.clear();
+            self.chat.searching = false;
+            self.chat.find_error = None;
         }
         if let Some(id) = open {
             self.leave_chat();
@@ -83,13 +94,21 @@ impl CallMeApp {
             ui.set_width(width);
             ui.label(RichText::new("Nova conversa").size(22.0).strong());
             ui.add_space(6.0);
-            ui.label(theme::muted("Com quem você quer conversar?"));
+            ui.label(theme::muted("Digite o nome que a pessoa usa no Call-Me."));
             ui.add_space(8.0);
-            let r = theme::pill_input(ui, "new_chat_name", &mut self.chat.new_name, "Nome do contato", width, 50.0, 30);
+            let r = theme::pill_input(ui, "new_chat_name", &mut self.chat.new_name, "Nome da pessoa", width, 50.0, 30);
             if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 create = true;
             } else if anim::progress(ui.ctx(), self.chat.dialog_since, 0.3) < 1.0 {
                 r.request_focus();
+            }
+            if r.changed() {
+                self.chat.find_error = None;
+            }
+            if self.chat.searching {
+                ui.label(theme::muted("Procurando…"));
+            } else if let Some(e) = &self.chat.find_error {
+                ui.label(theme::muted(e));
             }
             ui.add_space(8.0);
             let bw = (width - ui.spacing().item_spacing.x) / 2.0;
@@ -111,18 +130,43 @@ impl CallMeApp {
         if cancel {
             self.chat.new_dialog = false;
         }
-        if create && !self.chat.new_name.trim().is_empty() {
-            let id = self.store.new_id();
-            self.store.chats.push(Chat {
-                id,
-                name: self.chat.new_name.trim().to_string(),
-                messages: Vec::new(),
-            });
-            self.chat.new_dialog = false;
-            self.leave_chat();
-            self.chat.open = Some(id);
-            self.mark_dirty();
+        let name = self.chat.new_name.trim().to_string();
+        if create && !name.is_empty() {
+            match &self.net {
+                Some(net) => {
+                    self.chat.searching = true;
+                    self.chat.find_error = None;
+                    net.send(net::Command::Find(name));
+                }
+                // Sem servidor (desenvolvimento): conversa só neste aparelho.
+                None => self.open_contact(None),
+            }
         }
+    }
+
+    /// Abre a conversa com o contato digitado, criando-a se preciso.
+    pub fn open_contact(&mut self, peer: Option<String>) {
+        let name = self.chat.new_name.trim().to_string();
+        let found = self.store.chats.iter().position(|c| match &c.peer {
+            Some(p) => peer.as_ref() == Some(p),
+            None => data::same_name(&c.name, &name),
+        });
+        let id = match found {
+            Some(i) => {
+                let chat = &mut self.store.chats[i];
+                chat.peer = peer;
+                chat.id
+            }
+            None => {
+                let id = self.store.new_id();
+                self.store.chats.push(Chat { id, name, messages: Vec::new(), peer });
+                id
+            }
+        };
+        self.chat.new_dialog = false;
+        self.leave_chat();
+        self.chat.open = Some(id);
+        self.mark_dirty();
     }
 
     fn ui_chat_view(&mut self, ui: &mut Ui, id: u64) {
@@ -131,6 +175,11 @@ impl CallMeApp {
             return;
         };
         let name = self.store.chats[idx].name.clone();
+        let peer = self.store.chats[idx].peer.clone();
+        let subtitle = match &peer {
+            Some(_) => "cifrada".to_string(),
+            None => "só neste aparelho".to_string(),
+        };
 
         let mut back = false;
         Panel::top("chat_header")
@@ -142,7 +191,10 @@ impl CallMeApp {
                         back = true;
                     }
                     theme::avatar(ui, &name, None, 40.0);
-                    ui.add(egui::Label::new(RichText::new(&name).size(19.0).strong()).truncate());
+                    ui.vertical(|ui| {
+                        ui.add(egui::Label::new(RichText::new(&name).size(19.0).strong()).truncate());
+                        ui.label(RichText::new(&subtitle).size(12.0).color(theme::MUTED));
+                    });
                 });
                 let r = ui.max_rect();
                 ui.painter().hline(
@@ -165,7 +217,11 @@ impl CallMeApp {
                     ui.vertical_centered(|ui| {
                         ui.label(theme::muted("Escreva a primeira mensagem."));
                         ui.label(
-                            RichText::new("Ficam só neste aparelho e somem após 7 dias.")
+                            RichText::new(if peer.is_some() {
+                                "Criptografia de ponta a ponta. Somem após 7 dias."
+                            } else {
+                                "Conversa antiga: fica só neste aparelho."
+                            })
                                 .size(13.0)
                                 .color(theme::MUTED),
                         );
@@ -303,6 +359,9 @@ fn bubble(ui: &mut Ui, m: &Message, pop: Option<f64>, playing: Option<f32>) -> O
         .painter()
         .layout(m.text.clone(), FontId::proportional(17.0), text_color, max_text_w);
     let mut stamp = data::time_ago(m.ts);
+    if m.pending {
+        stamp = "enviando…".to_string();
+    }
     if m.edited {
         stamp = format!("editada · {stamp}");
     }
