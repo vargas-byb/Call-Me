@@ -31,29 +31,6 @@ pub fn code_of(key: &Ed25519PublicKey) -> String {
     out
 }
 
-/// Aceita o código digitado com espaços, traços e letras minúsculas.
-pub fn parse_code(input: &str) -> Option<String> {
-    let mut out = String::with_capacity(CODE_LEN);
-    for c in input.chars().filter(|c| !c.is_whitespace() && *c != '-') {
-        let c = match c.to_ascii_uppercase() {
-            'O' => '0',
-            'I' | 'L' => '1',
-            c => c,
-        };
-        if !c.is_ascii() || !ALPHABET.contains(&(c as u8)) {
-            return None;
-        }
-        out.push(c);
-    }
-    (out.len() == CODE_LEN).then_some(out)
-}
-
-/// Divide o código em grupos de 4 para facilitar a leitura.
-pub fn pretty_code(code: &str) -> String {
-    let chars: Vec<char> = code.chars().collect();
-    chars.chunks(4).map(|c| c.iter().collect::<String>()).collect::<Vec<_>>().join("-")
-}
-
 #[derive(Serialize, Deserialize, Clone)]
 pub struct SignedKey {
     pub key: String,

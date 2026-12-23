@@ -73,8 +73,8 @@ impl CallMeApp {
             self.chat.new_dialog = true;
             self.chat.dialog_since = anim::now(ui.ctx());
             self.chat.new_name.clear();
-            self.chat.new_code.clear();
-            self.chat.code_error = false;
+            self.chat.searching = false;
+            self.chat.find_error = None;
         }
         if let Some(id) = open {
             self.leave_chat();
@@ -94,18 +94,21 @@ impl CallMeApp {
             ui.set_width(width);
             ui.label(RichText::new("Nova conversa").size(22.0).strong());
             ui.add_space(6.0);
-            ui.label(theme::muted("Peça o código Call-Me da pessoa (aba Você)."));
+            ui.label(theme::muted("Digite o nome que a pessoa usa no Call-Me."));
             ui.add_space(8.0);
-            theme::pill_input(ui, "new_chat_code", &mut self.chat.new_code, "Código Call-Me", width, 50.0, 48);
-            if self.chat.code_error {
-                ui.label(theme::muted("Código inválido. São 32 letras e números."));
-            }
-            ui.add_space(8.0);
-            let r = theme::pill_input(ui, "new_chat_name", &mut self.chat.new_name, "Nome do contato", width, 50.0, 30);
+            let r = theme::pill_input(ui, "new_chat_name", &mut self.chat.new_name, "Nome da pessoa", width, 50.0, 30);
             if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 create = true;
             } else if anim::progress(ui.ctx(), self.chat.dialog_since, 0.3) < 1.0 {
                 r.request_focus();
+            }
+            if r.changed() {
+                self.chat.find_error = None;
+            }
+            if self.chat.searching {
+                ui.label(theme::muted("Procurando…"));
+            } else if let Some(e) = &self.chat.find_error {
+                ui.label(theme::muted(e));
             }
             ui.add_space(8.0);
             let bw = (width - ui.spacing().item_spacing.x) / 2.0;
@@ -127,32 +130,43 @@ impl CallMeApp {
         if cancel {
             self.chat.new_dialog = false;
         }
-        if create && !self.chat.new_name.trim().is_empty() {
-            let typed = self.chat.new_code.trim();
-            let peer = net::parse_code(typed);
-            // Código vazio cria uma conversa só neste aparelho.
-            if !typed.is_empty() && (peer.is_none() || peer == self.my_code) {
-                self.chat.code_error = true;
-                return;
+        let name = self.chat.new_name.trim().to_string();
+        if create && !name.is_empty() {
+            match &self.net {
+                Some(net) => {
+                    self.chat.searching = true;
+                    self.chat.find_error = None;
+                    net.send(net::Command::Find(name));
+                }
+                // Sem servidor (desenvolvimento): conversa só neste aparelho.
+                None => self.open_contact(None),
             }
-            let existing = peer.as_ref().and_then(|p| {
-                self.store.chats.iter().find(|c| c.peer.as_ref() == Some(p)).map(|c| c.id)
-            });
-            let id = existing.unwrap_or_else(|| {
-                let id = self.store.new_id();
-                self.store.chats.push(Chat {
-                    id,
-                    name: self.chat.new_name.trim().to_string(),
-                    messages: Vec::new(),
-                    peer,
-                });
-                id
-            });
-            self.chat.new_dialog = false;
-            self.leave_chat();
-            self.chat.open = Some(id);
-            self.mark_dirty();
         }
+    }
+
+    /// Abre a conversa com o contato digitado, criando-a se preciso.
+    pub fn open_contact(&mut self, peer: Option<String>) {
+        let name = self.chat.new_name.trim().to_string();
+        let found = self.store.chats.iter().position(|c| match &c.peer {
+            Some(p) => peer.as_ref() == Some(p),
+            None => data::same_name(&c.name, &name),
+        });
+        let id = match found {
+            Some(i) => {
+                let chat = &mut self.store.chats[i];
+                chat.peer = peer;
+                chat.id
+            }
+            None => {
+                let id = self.store.new_id();
+                self.store.chats.push(Chat { id, name, messages: Vec::new(), peer });
+                id
+            }
+        };
+        self.chat.new_dialog = false;
+        self.leave_chat();
+        self.chat.open = Some(id);
+        self.mark_dirty();
     }
 
     fn ui_chat_view(&mut self, ui: &mut Ui, id: u64) {
@@ -162,9 +176,8 @@ impl CallMeApp {
         };
         let name = self.store.chats[idx].name.clone();
         let peer = self.store.chats[idx].peer.clone();
-        // O começo do código ajuda a distinguir nomes iguais.
         let subtitle = match &peer {
-            Some(p) => format!("cifrada · {}", &net::pretty_code(p)[..9]),
+            Some(_) => "cifrada".to_string(),
             None => "só neste aparelho".to_string(),
         };
 
@@ -207,7 +220,7 @@ impl CallMeApp {
                             RichText::new(if peer.is_some() {
                                 "Criptografia de ponta a ponta. Somem após 7 dias."
                             } else {
-                                "Conversa sem código: fica só neste aparelho."
+                                "Conversa antiga: fica só neste aparelho."
                             })
                                 .size(13.0)
                                 .color(theme::MUTED),

@@ -8,14 +8,6 @@ use vodozemac::olm::Account;
 use super::{client::Client, wire::*};
 
 #[test]
-fn codigo_aceita_digitacao_solta() {
-    let code = code_of(&Account::new().ed25519_key());
-    assert_eq!(code.len(), 32);
-    assert_eq!(parse_code(&pretty_code(&code).to_lowercase()), Some(code));
-    assert_eq!(parse_code("abc"), None);
-}
-
-#[test]
 fn servidor_nao_consegue_trocar_as_chaves() {
     let alice = Account::new();
     let intruder = Account::new();
@@ -65,6 +57,10 @@ fn conversa_de_ponta_a_ponta() {
     b.sync().unwrap();
 
     // Várias mensagens antes de qualquer resposta.
+    let nome = format!("Bia {}", b.code());
+    assert!(b.claim(&nome).unwrap());
+    assert_eq!(a.find(&nome.to_uppercase()).unwrap(), Some(b.code()));
+    assert!(!a.claim(&nome).unwrap());
     a.queue("1", &b.code(), "Ana", "segredo número um", 100).unwrap();
     a.queue("2", &b.code(), "Ana", "segredo número dois", 101).unwrap();
     a.sync().unwrap();

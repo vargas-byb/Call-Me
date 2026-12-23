@@ -38,7 +38,7 @@
 | 📐 **Tela adaptável** | Respeita barra de status, recorte da câmera, botões do sistema e teclado |
 
 > [!IMPORTANT]
-> Mensagens de texto vão para outras pessoas com **criptografia de ponta a ponta** (Olm, via `vodozemac`), pelo código Call-Me. Publicações e anotações continuam só no aparelho. O histórico salvo no aparelho não é cifrado pelo app, e não há aviso de mensagem com o app fechado.
+> Mensagens de texto vão para outras pessoas com **criptografia de ponta a ponta** (Olm, via `vodozemac`), pelo nome da pessoa. Publicações e anotações continuam só no aparelho. O histórico salvo no aparelho não é cifrado pelo app, e não há aviso de mensagem com o app fechado.
 
 ## 📥 Instalação
 

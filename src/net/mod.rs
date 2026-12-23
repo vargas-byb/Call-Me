@@ -19,8 +19,6 @@ use std::{
 use eframe::egui;
 
 pub use client::Incoming;
-pub use wire::{parse_code, pretty_code};
-
 use client::Client;
 
 /// Endereço do servidor: definido na compilação, ou pela variável de ambiente
@@ -39,6 +37,8 @@ pub enum Command {
     /// A janela ganhou ou perdeu o foco.
     Active(bool),
     Wipe,
+    Name(String),
+    Find(String),
 }
 
 pub enum Event {
@@ -47,6 +47,7 @@ pub enum Event {
     Delivered(Vec<String>),
     /// `None` quando está tudo certo.
     Status(Option<String>),
+    Found(Result<Option<String>, String>),
 }
 
 pub struct Net {
@@ -96,6 +97,8 @@ fn run(mut client: Client, commands: Receiver<Command>, emit: impl Fn(Event)) {
     emit(Event::Ready { code: client.code() });
     let mut active = true;
     let mut next = Instant::now();
+    let mut name: Option<String> = None;
+    let mut name_error: Option<String> = None;
     loop {
         match commands.recv_timeout(next.saturating_duration_since(Instant::now())) {
             Ok(Command::Send { id, to, name, text, ts }) => {
@@ -115,6 +118,11 @@ fn run(mut client: Client, commands: Receiver<Command>, emit: impl Fn(Event)) {
                 }
                 active = a;
             }
+            Ok(Command::Name(n)) => {
+                name = Some(n);
+                next = Instant::now();
+            }
+            Ok(Command::Find(n)) => emit(Event::Found(client.find(&n))),
             Ok(Command::Wipe) => {
                 client.delete_account();
                 return;
@@ -123,7 +131,13 @@ fn run(mut client: Client, commands: Receiver<Command>, emit: impl Fn(Event)) {
             Err(RecvTimeoutError::Timeout) => {
                 let result = client.sync();
                 let failed = result.is_err();
-                emit(Event::Status(result.err()));
+                if let Some(n) = &name {
+                    if let Ok(free) = client.claim(n) {
+                        name_error = (!free).then(|| "Esse nome já está em uso. Troque na aba Você.".into());
+                        name = None;
+                    }
+                }
+                emit(Event::Status(result.err().or_else(|| name_error.clone())));
                 let incoming = client.pending_inbox();
                 if !incoming.is_empty() {
                     emit(Event::Received(incoming));

@@ -9,7 +9,6 @@ use crate::{
     anim,
     app::{CallMeApp, PickFor},
     data,
-    net,
     platform::{self, PickMode},
     theme::{self, Icon},
 };
@@ -59,16 +58,6 @@ impl CallMeApp {
                     }
 
                     ui.add_space(14.0);
-                    if let Some(code) = self.my_code.clone() {
-                        let pretty = net::pretty_code(&code);
-                        if settings_row(ui, Icon::Send, "Compartilhar meu código", &pretty).clicked()
-                            && platform::share_text(&pretty).is_err()
-                        {
-                            ui.ctx().copy_text(pretty.clone());
-                        }
-                        ui.add(egui::Label::new(RichText::new(&pretty).size(15.0).monospace()).wrap());
-                        ui.add_space(10.0);
-                    }
                     if anim::reveal(ui, self.entered, 2, |ui| settings_row(ui, Icon::Person, "Editar perfil", "Foto, nome e bio")).clicked() {
                         edit = true;
                     }

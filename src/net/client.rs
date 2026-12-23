@@ -246,6 +246,26 @@ impl Client {
     }
 
     /// Apaga do servidor as chaves e as mensagens pendentes.
+    /// Registra o nome no servidor. `false` se já é de outra pessoa.
+    pub fn claim(&self, name: &str) -> Result<bool, String> {
+        match self.call("POST", "/v1/name", &serde_json::json!({ "name": name }).to_string()) {
+            Ok(_) => Ok(true),
+            Err(Failure::Rejected(409)) => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub fn find(&self, name: &str) -> Result<Option<String>, String> {
+        match self.call("POST", "/v1/find", &serde_json::json!({ "name": name }).to_string()) {
+            Ok(text) => serde_json::from_str::<serde_json::Value>(&text)
+                .ok()
+                .and_then(|v| v["code"].as_str().map(|c| Some(c.to_string())))
+                .ok_or_else(|| "resposta inválida do servidor".into()),
+            Err(Failure::Rejected(404)) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     pub fn delete_account(&self) {
         if let Err(e) = self.call("DELETE", "/v1/me", "") {
             log::warn!("não foi possível apagar no servidor: {}", String::from(e));

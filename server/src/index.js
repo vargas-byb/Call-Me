@@ -78,6 +78,25 @@ export default {
     const box = (code) => env.MAILBOX.get(env.MAILBOX.idFromName(code));
     const route = `${request.method} ${path}`;
 
+    // Diretório de nomes: cada nome é de quem registrou primeiro.
+    const norm = (n) => (typeof n === "string" ? n.trim().replace(/\s+/g, " ").toLowerCase().slice(0, 40) : "");
+    if (route === "POST /v1/name" || route === "POST /v1/find") {
+      const name = norm(data.name);
+      if (!name) return fail(400);
+      if (route === "POST /v1/find") {
+        const code = await box("@" + name).holder();
+        return code ? reply({ code }) : fail(404);
+      }
+      if (!(await box("@" + name).claim(me.code))) return fail(409);
+      const old = await box(me.code).rename(name);
+      if (old && old !== name) await box("@" + old).release(me.code);
+      return reply({});
+    }
+    if (route === "DELETE /v1/me") {
+      const old = await box(me.code).rename(null);
+      if (old) await box("@" + old).release(me.code);
+    }
+
     if (route === "POST /v1/keys") {
       const list = data.one_time;
       if (!isSigned(data.identity) || !Array.isArray(list) || list.length > MAX_ONE_TIME || !list.every(isSigned)) {
@@ -187,6 +206,28 @@ export class Mailbox extends DurableObject {
 
   prune() {
     this.sql.exec("DELETE FROM messages WHERE at < ?", Math.floor(Date.now() / 1000) - TTL);
+  }
+
+  async claim(code) {
+    const holder = await this.ctx.storage.get("user");
+    if (holder && holder !== code) return false;
+    await this.ctx.storage.put("user", code);
+    return true;
+  }
+
+  holder() {
+    return this.ctx.storage.get("user");
+  }
+
+  async release(code) {
+    if ((await this.ctx.storage.get("user")) === code) await this.ctx.storage.delete("user");
+  }
+
+  async rename(name) {
+    const old = await this.ctx.storage.get("name");
+    if (name) await this.ctx.storage.put("name", name);
+    else await this.ctx.storage.delete("name");
+    return old;
   }
 
   inbox() {

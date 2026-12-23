@@ -39,8 +39,8 @@ pub struct ChatUi {
     pub draft: String,
     pub new_dialog: bool,
     pub new_name: String,
-    pub new_code: String,
-    pub code_error: bool,
+    pub searching: bool,
+    pub find_error: Option<String>,
     pub dialog_since: f64,
     /// Conversa e instante da última mensagem enviada (para animar o balão).
     pub sent: Option<(u64, f64)>,
@@ -132,8 +132,9 @@ pub struct CallMeApp {
     nav_since: f64,
     welcome: Option<f64>,
     back_requested: bool,
-    net: Option<Net>,
+    pub net: Option<Net>,
     pub my_code: Option<String>,
+    sent_name: String,
     pub net_status: Option<String>,
     window_focused: bool,
 }
@@ -174,6 +175,7 @@ impl CallMeApp {
             last_expire: Instant::now(),
             net: None,
             my_code: None,
+            sent_name: String::new(),
             net_status: None,
             window_focused: true,
         };
@@ -193,6 +195,10 @@ impl CallMeApp {
             self.window_focused = true;
         }
         let Some(net) = &self.net else { return };
+        if self.sent_name != self.store.me() {
+            self.sent_name = self.store.me().to_string();
+            net.send(net::Command::Name(self.sent_name.clone()));
+        }
         let focused = ctx.input(|i| i.focused);
         if focused != self.window_focused {
             self.window_focused = focused;
@@ -206,6 +212,7 @@ impl CallMeApp {
                     self.resend_pending();
                 }
                 net::Event::Status(s) => self.net_status = s,
+                net::Event::Found(result) => self.on_found(ctx, result),
                 net::Event::Received(list) => self.on_received(list),
                 net::Event::Delivered(ids) => {
                     for m in self.store.chats.iter_mut().flat_map(|c| &mut c.messages) {
@@ -218,6 +225,19 @@ impl CallMeApp {
                 }
             }
         }
+    }
+
+    fn on_found(&mut self, ctx: &egui::Context, result: Result<Option<String>, String>) {
+        if !self.chat.new_dialog || !std::mem::take(&mut self.chat.searching) {
+            return;
+        }
+        match result {
+            Ok(Some(code)) if Some(&code) != self.my_code.as_ref() => self.open_contact(Some(code)),
+            Ok(Some(_)) => self.chat.find_error = Some("Esse é o seu nome.".into()),
+            Ok(None) => self.chat.find_error = Some("Ninguém com esse nome.".into()),
+            Err(e) => self.chat.find_error = Some(e),
+        }
+        ctx.request_repaint();
     }
 
     fn confirm(&self, incoming: Vec<String>, delivered: Vec<String>) {
@@ -663,6 +683,7 @@ impl CallMeApp {
             let _ = std::fs::remove_file(self.data_dir.join(f));
         }
         self.my_code = None;
+        self.sent_name.clear();
         self.net_status = None;
         let _ = std::fs::remove_dir_all(self.data_dir.join("media"));
         self.store = Store::default();
