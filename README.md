@@ -47,7 +47,7 @@
 3. Extraia o `.zip` e abra o `Call-Me.apk` no celular.
 4. Se o Android pedir, permita instalar de fontes desconhecidas.
 
-Requer **Android 9 ou superior** em aparelho de 64 bits (arm64). Ao criar uma tag `v*` (ex.: `v1.0.0`), o APK também é publicado em **Releases**.
+Requer **Android 9 ou superior** em aparelho de 64 bits (arm64). Cada atualização da `main` publica o APK em **Releases** (`v0.1.N`), e tags `v*` também.
 
 ### Atualizar sem desinstalar
 
