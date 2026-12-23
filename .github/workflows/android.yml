@@ -2,7 +2,7 @@ name: Gerar APK (Android)
 
 on:
   push:
-    branches: [main]
+    branches: [main, redesign-com-servidor]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -118,8 +118,11 @@ jobs:
           path: Call-Me.apk
           if-no-files-found: error
 
-      - name: Publicar em Releases (somente tags v*)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publicar em Releases (versão com servidor ou tags v*)
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/redesign-com-servidor' || startsWith(github.ref, 'refs/tags/v'))
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v0.1.{0}', github.run_number) }}
+          target_commitish: ${{ github.sha }}
           files: Call-Me.apk
+          make_latest: true
