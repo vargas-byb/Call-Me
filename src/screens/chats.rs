@@ -407,22 +407,23 @@ fn voice_bubble(ui: &mut Ui, m: &Message, id: &str, secs: u32) -> bool {
     let x = if m.from_me { row.right() - w } else { row.left() };
     let rect = egui::Rect::from_min_size(egui::pos2(x, row.top()), vec2(w, 62.0));
     ui.painter().rect_filled(rect, CornerRadius::same(18), if m.from_me { theme::BUBBLE_ME } else { theme::BUBBLE_THEM });
+    let ink = if m.from_me { theme::BUBBLE_ME_TEXT } else { theme::TEXT };
     let c = rect.left_center() + vec2(28.0, 0.0);
-    theme::paint_icon(ui, Icon::Play, c, 20.0, theme::TEXT);
+    theme::paint_icon(ui, Icon::Play, c, 20.0, ink);
     let start = rect.left() + 54.0;
     let bars = ((w - 70.0) / 6.0) as usize;
     let seed = m.ts as usize;
     for i in 0..bars {
         let h = 5.0 + ((i * 7 + seed) * 13 % 19) as f32;
         let bar = egui::Rect::from_center_size(egui::pos2(start + i as f32 * 6.0, rect.center().y - 5.0), vec2(3.0, h));
-        ui.painter().rect_filled(bar, CornerRadius::same(2), theme::TEXT.gamma_multiply(0.6));
+        ui.painter().rect_filled(bar, CornerRadius::same(2), ink.gamma_multiply(0.6));
     }
     ui.painter().text(
         egui::pos2(start, rect.bottom() - 6.0),
         egui::Align2::LEFT_BOTTOM,
         format!("{}:{:02} · {}", secs / 60, secs % 60, data::time_ago(m.ts)),
         FontId::proportional(11.0),
-        theme::TEXT.gamma_multiply(0.7),
+        ink.gamma_multiply(0.7),
     );
     let tapped = ui.interact(rect, ui.scope_id().with(("voice", id, m.id)), Sense::click()).clicked();
     ui.add_space(4.0);
@@ -439,7 +440,7 @@ fn bubble(ui: &mut Ui, m: &Message, pop: Option<f64>) {
     let avail = ui.available_width();
     let max_text_w = (avail * 0.78 - 26.0).max(60.0);
     let (text_color, time_color) = if m.from_me {
-        (theme::BUBBLE_ME_TEXT, egui::Color32::from_gray(180))
+        (theme::BUBBLE_ME_TEXT, egui::Color32::from_gray(100))
     } else {
         (theme::TEXT, theme::MUTED)
     };

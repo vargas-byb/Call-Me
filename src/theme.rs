@@ -7,21 +7,21 @@ use eframe::egui::{
 
 use crate::anim;
 
-// Paleta escura no estilo iOS, com verde de mensageiro.
+// Paleta escura no estilo iOS, só em preto, branco e cinza.
 pub const BG: Color32 = Color32::BLACK;
-pub const SURFACE: Color32 = Color32::from_rgb(28, 28, 30);
-pub const SURFACE_HI: Color32 = Color32::from_rgb(44, 44, 46);
-pub const BORDER: Color32 = Color32::from_rgb(58, 58, 60);
-pub const DIVIDER: Color32 = Color32::from_rgb(38, 38, 40);
-pub const ACCENT: Color32 = Color32::from_rgb(37, 211, 102);
-pub const ACCENT_DIM: Color32 = Color32::from_rgb(20, 100, 60);
+pub const SURFACE: Color32 = Color32::from_gray(24);
+pub const SURFACE_HI: Color32 = Color32::from_gray(40);
+pub const BORDER: Color32 = Color32::from_gray(64);
+pub const DIVIDER: Color32 = Color32::from_gray(32);
+pub const ACCENT: Color32 = Color32::WHITE;
+pub const ACCENT_DIM: Color32 = Color32::from_gray(160);
 pub const ON_ACCENT: Color32 = Color32::BLACK;
-pub const TEXT: Color32 = Color32::from_rgb(244, 244, 246);
-pub const MUTED: Color32 = Color32::from_rgb(142, 142, 147);
-pub const DANGER: Color32 = Color32::from_rgb(255, 69, 58);
-pub const BUBBLE_ME: Color32 = Color32::from_rgb(0, 92, 75);
-pub const BUBBLE_ME_TEXT: Color32 = Color32::WHITE;
-pub const BUBBLE_THEM: Color32 = Color32::from_rgb(38, 38, 40);
+pub const TEXT: Color32 = Color32::from_gray(244);
+pub const MUTED: Color32 = Color32::from_gray(145);
+pub const DANGER: Color32 = Color32::from_gray(235);
+pub const BUBBLE_ME: Color32 = Color32::WHITE;
+pub const BUBBLE_ME_TEXT: Color32 = Color32::BLACK;
+pub const BUBBLE_THEM: Color32 = Color32::from_gray(34);
 
 pub fn apply(ctx: &egui::Context) {
     // Inter na frente; as fontes padrão continuam como reserva (emojis).
@@ -40,7 +40,7 @@ pub fn apply(ctx: &egui::Context) {
     v.faint_bg_color = SURFACE;
     v.window_corner_radius = CornerRadius::same(22);
     v.window_stroke = Stroke::new(1.0, BORDER);
-    v.selection.bg_fill = ACCENT_DIM;
+    v.selection.bg_fill = Color32::from_gray(90);
     v.selection.stroke = Stroke::new(1.0, TEXT);
     v.widgets.noninteractive.fg_stroke.color = TEXT;
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, SURFACE_HI);

@@ -117,7 +117,7 @@ pub fn bubble(ui: &Ui, center: Pos2, size: f32) {
             [x + q.cos() * 0.14, q.sin() * 0.14, 0.26]
         };
         for i in 0..16 {
-            faces.push(([[x, 0.0, 0.26], p(i), p(i + 1)], Color32::WHITE));
+            faces.push(([[x, 0.0, 0.26], p(i), p(i + 1)], Color32::BLACK));
         }
     }
     render(ui, center, size, faces);
