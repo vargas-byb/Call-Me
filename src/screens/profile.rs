@@ -22,6 +22,7 @@ impl CallMeApp {
             return;
         }
         self.header(ui, "Você");
+        let mut info = None;
 
         let mut edit = false;
         let mut new_scale = None;
@@ -31,93 +32,84 @@ impl CallMeApp {
                 ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     let profile = self.store.profile.clone().unwrap_or_default();
 
-                    // Cartão do perfil
-                    let r = anim::reveal(ui, self.entered, 1, |ui| Frame::new()
-                        .fill(theme::SURFACE)
-                        .corner_radius(CornerRadius::same(20))
-                        .inner_margin(Margin::symmetric(16, 16))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                let photo = profile.photo.as_deref().map(|id| self.media_path(id, "jpg"));
-                                theme::avatar(ui, &profile.name, photo.as_deref(), 72.0);
-                                ui.vertical(|ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::Label::new(RichText::new(&profile.name).size(22.0).strong()));
-                                        if profile.username == theme::OWNER {
-                                            let (r, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::hover());
-                                            theme::paint_verified(ui, r.center(), 20.0);
-                                        }
-                                    });
-                                    let bio = if profile.bio.trim().is_empty() {
-                                        "Adicione uma bio".to_string()
-                                    } else {
-                                        profile.bio.clone()
-                                    };
-                                    ui.label(theme::muted(format!("@{}", profile.username)));
-                                    ui.add(egui::Label::new(theme::muted(bio)).wrap());
-                                });
-                            });
-                        })
-                        .response
-                        .interact(Sense::click()));
-                    if r.clicked() {
-                        edit = true;
-                    }
-
-                    ui.add_space(14.0);
-                    if anim::reveal(ui, self.entered, 2, |ui| settings_row(ui, Icon::Person, "Editar perfil", "Foto, nome e bio")).clicked() {
-                        edit = true;
-                    }
-
-                    ui.add_space(10.0);
-                    ui.label(RichText::new("Configurações").size(15.0).color(theme::MUTED));
-                    ui.add_space(4.0);
-                    Frame::new()
-                        .fill(theme::SURFACE)
-                        .corner_radius(CornerRadius::same(18))
-                        .inner_margin(Margin::symmetric(16, 14))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.label(RichText::new("Tamanho do texto").size(17.0).strong());
-                            ui.add_space(6.0);
-                            // Em telas estreitas os botões ficam em duas linhas.
-                            let per_row = if ui.available_width() < 300.0 { 2 } else { 4 };
-                            let gap = ui.spacing().item_spacing.x;
-                            let w = (ui.available_width() - (per_row - 1) as f32 * gap) / per_row as f32;
-                            for row in SCALES.chunks(per_row) {
-                                ui.horizontal(|ui| {
-                                    for &(label, value) in row {
-                                        let sel = (self.store.scale() - value).abs() < 0.01;
-                                        if theme::pill_button_outline(ui, label, w, 40.0, sel).clicked() {
-                                            new_scale = Some(value);
-                                        }
-                                    }
-                                });
+                    // Topo: foto grande, nome e @ no centro.
+                    anim::reveal(ui, self.entered, 1, |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(14.0);
+                            let photo = profile.photo.as_deref().map(|id| self.media_path(id, "jpg"));
+                            let av = theme::avatar(ui, &profile.name, photo.as_deref(), 132.0);
+                            let plus = av.rect.right_bottom() - vec2(18.0, 18.0);
+                            ui.painter().circle_filled(plus, 21.0, theme::BG);
+                            ui.painter().circle_filled(plus, 17.0, theme::ACCENT);
+                            theme::paint_icon(ui, Icon::Plus, plus, 18.0, theme::ON_ACCENT);
+                            let tap = ui.interact(egui::Rect::from_center_size(plus, vec2(40.0, 40.0)), ui.id().with("plus"), Sense::click());
+                            edit |= av.clicked() || tap.clicked();
+                            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+                            theme::paint_name(ui, r.center(), &profile.name, &profile.username, 28.0, r.width());
+                            ui.label(theme::muted(format!("@{}", profile.username)).size(16.0));
+                            if !profile.bio.trim().is_empty() {
+                                ui.add(egui::Label::new(&profile.bio).wrap());
                             }
+                            ui.add_space(20.0);
                         });
-
-                    ui.add_space(10.0);
-                    let version = option_env!("CALL_ME_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
-                    anim::reveal(ui, self.entered, 4, |ui| {
-                        settings_row(ui, Icon::Info, "Sobre o Call-Me", &format!("Versão {version}"))
                     });
-                    ui.add_space(6.0);
-                    if settings_row_color(
-                        ui,
-                        Icon::Logout,
-                        "Sair da conta",
-                        "Sua conta continua na web",
-                        theme::DANGER,
-                    )
-                    .clicked()
-                    {
+
+                    let version = option_env!("CALL_ME_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+                    if settings_row(ui, Icon::Person, "Conta", "Foto, nome e bio").clicked() {
+                        edit = true;
+                    }
+                    if settings_row(ui, Icon::Chat, "Conversas", "Histórico neste aparelho").clicked() {
+                        info = Some(("Conversas", "As mensagens somem deste aparelho após 7 dias.".to_string()));
+                    }
+                    if settings_row(ui, Icon::Smile, "Aparência", "Tamanho do texto").clicked() {
+                        self.me.appearance = !self.me.appearance;
+                    }
+                    if self.me.appearance {
+                        // Em telas estreitas os botões ficam em duas linhas.
+                        let per_row = if ui.available_width() < 300.0 { 2 } else { 4 };
+                        let gap = ui.spacing().item_spacing.x;
+                        let w = (ui.available_width() - (per_row - 1) as f32 * gap) / per_row as f32;
+                        for row in SCALES.chunks(per_row) {
+                            ui.horizontal(|ui| {
+                                for &(label, value) in row {
+                                    let sel = (self.store.scale() - value).abs() < 0.01;
+                                    if theme::pill_button_outline(ui, label, w, 40.0, sel).clicked() {
+                                        new_scale = Some(value);
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    if settings_row(ui, Icon::Plus, "Convidar amigos", "Compartilhe o Call-Me").clicked() {
+                        info = Some(("Convidar amigos", "Mande este endereço para a pessoa:\ncall-me.app.br".to_string()));
+                    }
+                    if settings_row(ui, Icon::Info, "Atualizações do app", &format!("Versão {version}")).clicked() {
+                        info = Some(("Atualizações do app", format!("Você usa a versão {version}.\nA mais nova fica em call-me.app.br")));
+                    }
+                    if settings_row_color(ui, Icon::Logout, "Sair da conta", "Sua conta continua na web", theme::DANGER).clicked() {
                         self.me.confirm_reset = true;
                         self.me.dialog_since = anim::now(ui.ctx());
                     }
                     ui.add_space(30.0);
                 });
             });
+
+        if info.is_some() {
+            self.me.info = info;
+        }
+        if let Some((title, text)) = self.me.info.clone() {
+            let modal = Modal::new(egui::Id::NULL.with("me_info")).show(ui.ctx(), |ui| {
+                ui.set_width(260.0);
+                ui.label(RichText::new(title).size(20.0).strong());
+                ui.add_space(6.0);
+                ui.label(text);
+                ui.add_space(10.0);
+                theme::pill_button(ui, "OK", 260.0, 44.0, true).clicked()
+            });
+            if modal.inner || modal.should_close() {
+                self.me.info = None;
+            }
+        }
 
         if edit {
             let p = self.store.profile.clone().unwrap_or_default();
@@ -256,19 +248,18 @@ fn settings_row_color(
     subtitle: &str,
     color: egui::Color32,
 ) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::click());
-    let down = resp.is_pointer_button_down_on();
-    let fill = if down { theme::SURFACE_HI } else { theme::SURFACE };
-    let k = anim::press(ui.ctx(), resp.id, down);
-    ui.painter().rect_filled(anim::shrink(rect, k), CornerRadius::same(18), fill);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 72.0), Sense::click());
+    if resp.is_pointer_button_down_on() {
+        ui.painter().rect_filled(rect, CornerRadius::same(14), theme::SURFACE_HI);
+    }
     theme::paint_icon(
         ui,
         icon,
         rect.left_center() + vec2(28.0, 0.0),
         24.0,
-        if color == theme::TEXT { theme::ACCENT } else { color },
+        if color == theme::TEXT { theme::MUTED } else { color },
     );
-    theme::paint_text_clipped(ui, rect.left_top() + vec2(58.0, 11.0), title, FontId::proportional(17.0), color, rect.width() - 74.0);
-    theme::paint_text_clipped(ui, rect.left_top() + vec2(58.0, 36.0), subtitle, FontId::proportional(14.0), theme::MUTED, rect.width() - 74.0);
+    theme::paint_text_clipped(ui, rect.left_top() + vec2(62.0, 15.0), title, FontId::proportional(17.0), color, rect.width() - 70.0);
+    theme::paint_text_clipped(ui, rect.left_top() + vec2(62.0, 41.0), subtitle, FontId::proportional(14.0), theme::MUTED, rect.width() - 70.0);
     resp
 }

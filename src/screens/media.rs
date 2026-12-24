@@ -118,30 +118,59 @@ impl CallMeApp {
         let me = self.store.me().to_string();
         let owner = self.store.posts.iter().any(|p| p.id == post && p.author == me);
         let screen = ui.ctx().content_rect();
-        let width = (screen.width() - 48.0).min(360.0);
+        let width = (screen.width() - 36.0).min(420.0);
         let (mut close, mut send, mut delete) = (false, false, None);
-        let modal = egui::Modal::new(egui::Id::NULL.with("comments")).show(ui.ctx(), |ui| {
+        // Folha grande presa ao topo, para o teclado não cobrir o campo.
+        let id = egui::Id::NULL.with("comments");
+        let area = egui::Modal::default_area(id).anchor(Align2::CENTER_TOP, vec2(0.0, 36.0));
+        let modal = egui::Modal::new(id).area(area).show(ui.ctx(), |ui| {
             ui.set_width(width);
-            ui.label(RichText::new("Comentários").size(20.0).strong());
-            ScrollArea::vertical().max_height(screen.height() * 0.4).show(ui, |ui| {
-                ui.set_width(width);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("Comentários · {}", self.media.comments.len())).size(20.0).strong());
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    close = theme::icon_button(ui, Icon::Close, 36.0, Some(theme::SURFACE_HI), theme::TEXT).clicked();
+                });
+            });
+            ui.add_space(6.0);
+            let height = screen.height() * 0.42;
+            ScrollArea::vertical().max_height(height).min_scrolled_height(height).auto_shrink([false, false]).show(ui, |ui| {
                 if self.media.comments.is_empty() {
-                    ui.label(theme::muted("Sem comentários ainda."));
+                    ui.add_space(height * 0.3);
+                    ui.vertical_centered(|ui| {
+                        theme::big_icon(ui, Icon::Chat, 44.0, theme::MUTED);
+                        ui.label(theme::muted("Seja o primeiro a comentar."));
+                    });
                 }
                 for c in &self.media.comments {
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(format!("{} · {}", c.author_name, data::time_ago(c.ts))).strong());
-                    ui.add(egui::Label::new(&c.text).wrap());
-                    if (owner || c.author == me) && ui.small_button("Apagar").clicked() {
-                        delete = Some(c.id);
-                    }
+                    ui.add_space(10.0);
+                    ui.horizontal_top(|ui| {
+                        theme::avatar(ui, &c.author_name, None, 36.0);
+                        ui.vertical(|ui| {
+                            Frame::new()
+                                .fill(theme::SURFACE_HI)
+                                .corner_radius(CornerRadius::same(16))
+                                .inner_margin(Margin::symmetric(12, 8))
+                                .show(ui, |ui| {
+                                    ui.label(RichText::new(&c.author_name).strong().size(14.0));
+                                    ui.add(egui::Label::new(RichText::new(&c.text).size(16.0)).wrap());
+                                });
+                            ui.horizontal(|ui| {
+                                ui.label(theme::muted(data::time_ago(c.ts)).size(12.0));
+                                if (owner || c.author == me)
+                                    && ui.add(egui::Button::new(theme::muted("Apagar").size(12.0)).frame(false)).clicked()
+                                {
+                                    delete = Some(c.id);
+                                }
+                            });
+                        });
+                    });
                 }
             });
             ui.add_space(8.0);
-            theme::pill_input(ui, "comment", &mut self.media.comment, "Comentar", width, 48.0, 500);
+            theme::pill_input(ui, "comment", &mut self.media.comment, "Escreva um comentário…", width, 48.0, 500);
+            ui.add_space(6.0);
             let can = !self.media.comment.trim().is_empty();
             send = theme::pill_button(ui, "Enviar", width, 44.0, can).clicked();
-            close = theme::pill_button_colored(ui, "Fechar", width, 44.0, true, theme::SURFACE_HI, theme::TEXT).clicked();
         });
         if send {
             let text = std::mem::take(&mut self.media.comment).trim().to_string();
@@ -337,42 +366,49 @@ fn post_card(
                         action = Some(PostAction::Open(id.clone(), post.video));
                     }
                 }
-                ui.add_space(2.0);
-                let (icon, color) = if post.liked {
-                    (Icon::HeartFilled, theme::DANGER)
-                } else {
-                    (Icon::Heart, theme::MUTED)
-                };
-                let (rect, resp) = ui.allocate_exact_size(vec2(84.0, 36.0), Sense::click());
-                let t = liked_at.map_or(1.0, |s| anim::progress(ui.ctx(), s, 0.7));
-                let heart = rect.left_center() + vec2(14.0, 0.0);
-                if t < 1.0 {
-                    // Explosão de pontinhos ao curtir.
-                    for n in 0..8 {
-                        let a = n as f32 / 8.0 * std::f32::consts::TAU;
-                        let d = 10.0 + 16.0 * anim::ease(t);
-                        ui.painter().circle_filled(
-                            heart + vec2(a.cos(), a.sin()) * d,
-                            2.2 * (1.0 - t),
-                            theme::ACCENT,
-                        );
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    // Curtir: preenche de branco quando curtido.
+                    let (rect, resp) = ui.allocate_exact_size(vec2(92.0, 40.0), Sense::click());
+                    let k = anim::press(ui.ctx(), resp.id, resp.is_pointer_button_down_on());
+                    let (fill, color, icon) = if post.liked {
+                        (theme::ACCENT, theme::ON_ACCENT, Icon::HeartFilled)
+                    } else {
+                        (theme::SURFACE_HI, theme::TEXT, Icon::Heart)
+                    };
+                    ui.painter().rect_filled(anim::shrink(rect, k), CornerRadius::same(20), fill);
+                    let t = liked_at.map_or(1.0, |s| anim::progress(ui.ctx(), s, 0.7));
+                    let heart = rect.left_center() + vec2(24.0, 0.0);
+                    if t < 1.0 {
+                        // Explosão de pontinhos ao curtir.
+                        for n in 0..8 {
+                            let a = n as f32 / 8.0 * std::f32::consts::TAU;
+                            let d = 14.0 + 18.0 * anim::ease(t);
+                            ui.painter().circle_filled(heart + vec2(a.cos(), a.sin()) * d, 2.4 * (1.0 - t), theme::TEXT);
+                        }
                     }
-                }
-                let size = 22.0 * if t < 1.0 { 0.4 + 0.6 * anim::spring(t) } else { 1.0 };
-                theme::paint_icon(ui, icon, heart, size, color);
-                ui.painter().text(
-                    rect.left_center() + vec2(34.0, 0.0),
-                    Align2::LEFT_CENTER,
-                    post.likes.to_string(),
-                    FontId::proportional(16.0),
-                    color,
-                );
-                if resp.clicked() {
-                    action = Some(PostAction::Like(index));
-                }
-                if ui.button(format!("Comentários ({})", post.comments)).clicked() {
-                    action = Some(PostAction::Comments(post.id));
-                }
+                    let size = 22.0 * if t < 1.0 { 0.4 + 0.6 * anim::spring(t) } else { 1.0 };
+                    theme::paint_icon(ui, icon, heart, size, color);
+                    ui.painter().text(rect.left_center() + vec2(46.0, 0.0), Align2::LEFT_CENTER, post.likes.to_string(), FontId::proportional(16.0), color);
+                    if resp.clicked() {
+                        action = Some(PostAction::Like(index));
+                    }
+
+                    let label = match post.comments {
+                        0 => "Comentar".to_string(),
+                        1 => "1 comentário".to_string(),
+                        n => format!("{n} comentários"),
+                    };
+                    let w = ui.available_width().min(180.0);
+                    let (rect, resp) = ui.allocate_exact_size(vec2(w, 40.0), Sense::click());
+                    let k = anim::press(ui.ctx(), resp.id, resp.is_pointer_button_down_on());
+                    ui.painter().rect_filled(anim::shrink(rect, k), CornerRadius::same(20), theme::SURFACE_HI);
+                    theme::paint_icon(ui, Icon::Chat, rect.left_center() + vec2(22.0, 0.0), 20.0, theme::TEXT);
+                    theme::paint_text_clipped(ui, rect.left_center() + vec2(40.0, -10.0), &label, FontId::proportional(15.0), theme::TEXT, w - 48.0);
+                    if resp.clicked() {
+                        action = Some(PostAction::Comments(post.id));
+                    }
+                });
             });
         });
     });

@@ -42,6 +42,8 @@ pub struct ChatUi {
     pub draft: String,
     pub new_dialog: bool,
     pub new_name: String,
+    /// Filtro da lista de conversas.
+    pub filter: String,
     pub searching: bool,
     pub find_error: Option<String>,
     pub dialog_since: f64,
@@ -121,6 +123,10 @@ pub struct MeUi {
     pub status: Option<String>,
     pub confirm_reset: bool,
     pub dialog_since: f64,
+    /// Folha de informação aberta: título e texto.
+    pub info: Option<(&'static str, String)>,
+    /// Opções de tamanho do texto à mostra.
+    pub appearance: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -896,6 +902,9 @@ impl CallMeApp {
         }
         if self.chat.editing.take().is_some() {
             self.chat.draft.clear();
+            return;
+        }
+        if self.me.info.take().is_some() {
             return;
         }
         if self.me.confirm_reset {

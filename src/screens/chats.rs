@@ -58,6 +58,18 @@ impl CallMeApp {
                                 self.store.chats[i].messages.last().map(|m| m.ts).unwrap_or(0),
                             )
                         });
+                        ui.add_space(8.0);
+                        let w = ui.available_width() - 28.0;
+                        ui.horizontal(|ui| {
+                            ui.add_space(14.0);
+                            theme::pill_input(ui, "chat_filter", &mut self.chat.filter, "Pesquisar", w, 46.0, 30);
+                        });
+                        ui.add_space(6.0);
+                        let filter = self.chat.filter.trim().trim_start_matches('@').to_lowercase();
+                        order.retain(|&i| {
+                            let c = &self.store.chats[i];
+                            c.name.to_lowercase().contains(&filter) || c.peer.to_lowercase().contains(&filter)
+                        });
                         for (pos, i) in order.into_iter().enumerate() {
                             let chat = &self.store.chats[i];
                             let photo = chat.photo.as_deref().map(|p| self.media_path(p, "jpg"));
@@ -387,7 +399,9 @@ fn chat_row(ui: &mut Ui, chat: &Chat, photo: Option<&str>) -> egui::Response {
             }
         }
         None => "Toque para escrever".to_string(),
-    };
+    }
+    // Mensagens com várias linhas aparecem numa só.
+    .replace('\n', " ");
     theme::paint_text_clipped(
         ui,
         egui::pos2(x, rect.top() + 41.0),
