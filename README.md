@@ -39,7 +39,7 @@
 | 📐 **Tela adaptável** | Respeita barra de status, recorte da câmera, botões do sistema e teclado |
 
 > [!IMPORTANT]
-> O app e o site usam a **mesma conta**: mensagens, mídias e anotações ficam no servidor (HTTPS, **sem criptografia de ponta a ponta**).
+> O app e o site usam a **mesma conta**: mensagens, mídias e anotações ficam no servidor (HTTPS, **com criptografia de ponta a ponta**).
 
 ## 📥 Instalação
 
