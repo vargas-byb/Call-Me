@@ -42,7 +42,13 @@ impl CallMeApp {
                                 let photo = profile.photo.as_deref().map(|id| self.media_path(id, "jpg"));
                                 theme::avatar(ui, &profile.name, photo.as_deref(), 72.0);
                                 ui.vertical(|ui| {
-                                    ui.add(egui::Label::new(RichText::new(&profile.name).size(22.0).strong()).truncate());
+                                    ui.horizontal(|ui| {
+                                        ui.add(egui::Label::new(RichText::new(&profile.name).size(22.0).strong()));
+                                        if profile.username == theme::OWNER {
+                                            let (r, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::hover());
+                                            theme::paint_verified(ui, r.center(), 20.0);
+                                        }
+                                    });
                                     let bio = if profile.bio.trim().is_empty() {
                                         "Adicione uma bio".to_string()
                                     } else {

@@ -58,6 +58,8 @@ pub struct ChatUi {
     pub group: Option<GroupDialog>,
     pub emoji_open: bool,
     pub emoji_tab: usize,
+    /// Folha do contato aberta: `false` = perfil, `true` = dicas de segurança.
+    pub sheet: Option<bool>,
     /// 0 = emojis, 1 = GIF, 2 = figurinhas.
     pub panel_kind: usize,
 }
@@ -619,14 +621,14 @@ impl CallMeApp {
     fn ui_nav(&mut self, ui: &mut Ui) {
         Panel::bottom("nav")
             .show_separator_line(false)
-            .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(4, 6)))
+            .frame(
+                Frame::new()
+                    .fill(theme::SURFACE_HI)
+                    .corner_radius(egui::CornerRadius::same(36))
+                    .outer_margin(Margin { left: 14, right: 14, top: 6, bottom: 12 })
+                    .inner_margin(Margin::symmetric(8, 7)),
+            )
             .show(ui, |ui| {
-                let top = ui.max_rect().top() - 6.0;
-                ui.painter().hline(
-                    ui.max_rect().x_range().expand(4.0),
-                    top,
-                    egui::Stroke::new(1.0, theme::BORDER.gamma_multiply(0.6)),
-                );
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 let tabs = [
                     (Tab::Chats, Icon::Chat, "Conversas"),
@@ -877,6 +879,9 @@ impl CallMeApp {
             return;
         }
         if self.media.comments_of.take().is_some() {
+            return;
+        }
+        if self.chat.sheet.take().is_some() {
             return;
         }
         if self.chat.menu.take().is_some() {

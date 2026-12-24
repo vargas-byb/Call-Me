@@ -179,27 +179,30 @@ impl CallMeApp {
         let photo = self.store.chats[idx].photo.as_deref().map(|p| self.media_path(p, "jpg"));
         let mut back = false;
         let mut info = false;
+        let peer = self.store.chats[idx].peer.clone();
         Panel::top("chat_header")
             .show_separator_line(false)
-            .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(8, 8)))
+            .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(10, 8)))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if theme::icon_button(ui, Icon::Back, 44.0, None, theme::TEXT).clicked() {
-                        back = true;
-                    }
-                    info |= theme::avatar(ui, &name, photo.as_deref(), 40.0).interact(egui::Sense::click()).clicked();
-                    let text = ui.vertical(|ui| {
-                        ui.add(egui::Label::new(RichText::new(&name).size(19.0).strong()).truncate());
-                        ui.label(RichText::new(&subtitle).size(12.0).color(theme::MUTED));
-                    });
-                    info |= text.response.interact(egui::Sense::click()).clicked();
-                });
-                let r = ui.max_rect();
-                ui.painter().hline(
-                    r.x_range().expand(8.0),
-                    r.bottom() + 8.0,
-                    egui::Stroke::new(1.0, theme::DIVIDER),
-                );
+                let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 98.0), Sense::hover());
+                let button = |x: f32| egui::Rect::from_center_size(egui::pos2(x, area.top() + 24.0), vec2(48.0, 48.0));
+                let left = button(area.left() + 24.0);
+                let right = button(area.right() - 24.0);
+                back = ui.put(left, |ui: &mut Ui| theme::icon_button(ui, Icon::Back, 48.0, Some(theme::SURFACE_HI), theme::TEXT)).clicked();
+                let more = ui.interact(right, ui.id().with("more"), Sense::click());
+                ui.painter().circle_filled(right.center(), 24.0, theme::SURFACE_HI);
+                for dx in [-7.0, 0.0, 7.0] {
+                    ui.painter().circle_filled(right.center() + vec2(dx, 0.0), 2.2, theme::TEXT);
+                }
+                let max_w = (area.width() - 120.0).min(240.0);
+                let pill = egui::Rect::from_center_size(egui::pos2(area.center().x, area.top() + 70.0), vec2(max_w, 54.0));
+                ui.painter().rect_filled(pill, CornerRadius::same(24), theme::SURFACE_HI);
+                theme::paint_name(ui, egui::pos2(pill.center().x, pill.top() + 19.0), &name, &peer, 18.0, max_w - 20.0);
+                theme::paint_text_fit(ui, egui::pos2(pill.center().x, pill.top() + 40.0), &subtitle, 12.0, theme::MUTED, max_w - 16.0);
+                let av = egui::Rect::from_center_size(egui::pos2(area.center().x, area.top() + 24.0), vec2(48.0, 48.0));
+                theme::paint_avatar(ui, av, &name, photo.as_deref());
+                let tap = ui.interact(pill.union(av), ui.id().with("peer"), Sense::click());
+                info = more.clicked() || tap.clicked();
             });
 
         let blocked = gid.and_then(|g| self.group(g)).and_then(|g| match (g.out, g.send_admins && !g.admin) {
@@ -218,26 +221,27 @@ impl CallMeApp {
 
         let mut menu = None;
         let mut play = None;
+        let mut sheet = None;
         egui::CentralPanel::default()
             .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(10, 0)))
             .show(ui, |ui| {
                 let chat = &self.store.chats[idx];
-                if chat.messages.is_empty() {
-                    ui.add_space(30.0);
-                    ui.vertical_centered(|ui| {
-                        ui.label(theme::muted("Escreva a primeira mensagem."));
-                        ui.label(
-                            RichText::new("Somem deste aparelho após 7 dias.")
-                                .size(13.0)
-                                .color(theme::MUTED),
-                        );
-                    });
-                }
                 ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .stick_to_bottom(true)
                     .show(ui, |ui| {
                         ui.add_space(8.0);
+                        if gid.is_none() {
+                            if let Some(tips) = contact_intro(ui, &name, &chat.peer, photo.as_deref()) {
+                                sheet = Some(tips);
+                            }
+                        }
+                        if chat.messages.is_empty() {
+                            ui.vertical_centered(|ui| {
+                                ui.label(theme::muted("Escreva a primeira mensagem."));
+                                ui.label(RichText::new("Somem deste aparelho após 7 dias.").size(13.0).color(theme::MUTED));
+                            });
+                        }
                         let count = chat.messages.len();
                         let sent = self.chat.sent.filter(|s| s.0 == id).map(|s| s.1);
                         for (i, m) in chat.messages.iter().enumerate() {
@@ -288,8 +292,36 @@ impl CallMeApp {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
         }
         self.message_menu(ui, idx);
-        if info && gid.is_some() {
-            self.open_group_dialog(gid);
+        if sheet.is_some() {
+            self.chat.sheet = sheet;
+        }
+        if info {
+            match gid {
+                Some(_) => self.open_group_dialog(gid),
+                None => self.chat.sheet = Some(false),
+            }
+        }
+        if let Some(tips) = self.chat.sheet {
+            let modal = Modal::new(egui::Id::new("contact_sheet")).show(ui.ctx(), |ui| {
+                ui.set_width(260.0);
+                ui.vertical_centered(|ui| {
+                    if tips {
+                        ui.label(RichText::new("Dicas de segurança").size(20.0).strong());
+                        ui.add_space(8.0);
+                        ui.label("Nunca envie sua senha ou códigos. Desconfie de pedidos de dinheiro e de links de quem você não conhece.");
+                    } else {
+                        theme::avatar(ui, &name, photo.as_deref(), 200.0);
+                        ui.label(RichText::new(&name).size(20.0).strong());
+                        ui.label(theme::muted(format!("@{peer}")));
+                    }
+                    ui.add_space(8.0);
+                    ui.button("Fechar").clicked()
+                })
+                .inner
+            });
+            if modal.inner || modal.should_close() {
+                self.chat.sheet = None;
+            }
         }
         self.ui_group_dialog(ui);
         if back {
@@ -330,14 +362,20 @@ fn chat_row(ui: &mut Ui, chat: &Chat, photo: Option<&str>) -> egui::Response {
         time_galley,
         theme::MUTED,
     );
+    let badge = if chat.peer == theme::OWNER { 23.0 } else { 0.0 };
+    let max_name = right - x - tw - 10.0 - badge;
     theme::paint_text_clipped(
         ui,
         egui::pos2(x, rect.top() + 13.0),
         &chat.name,
         FontId::proportional(18.0),
         theme::TEXT,
-        right - x - tw - 10.0,
+        max_name,
     );
+    if badge > 0.0 {
+        let w = ui.painter().layout_no_wrap(chat.name.clone(), FontId::proportional(18.0), theme::TEXT).size().x;
+        theme::paint_verified(ui, egui::pos2(x + w.min(max_name) + 14.0, rect.top() + 24.0), 17.0);
+    }
     let preview = match last {
         Some(m) if m.system => "Atualização do grupo".to_string(),
         Some(m) => {
@@ -359,6 +397,28 @@ fn chat_row(ui: &mut Ui, chat: &Chat, photo: Option<&str>) -> egui::Response {
         right - x,
     );
     resp
+}
+
+/// Cartão do contato no topo da conversa. Devolve a folha que foi pedida.
+fn contact_intro(ui: &mut Ui, name: &str, peer: &str, photo: Option<&str>) -> Option<bool> {
+    let mut open = None;
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 292.0), Sense::hover());
+    let mid = rect.center().x;
+    let av = egui::Rect::from_center_size(egui::pos2(mid, rect.top() + 80.0), vec2(148.0, 148.0));
+    theme::paint_avatar(ui, av, name, photo);
+    theme::paint_name(ui, egui::pos2(mid, rect.top() + 178.0), name, peer, 24.0, rect.width() - 30.0);
+    theme::paint_text_fit(ui, egui::pos2(mid, rect.top() + 206.0), &format!("@{peer}"), 15.0, theme::MUTED, rect.width() - 30.0);
+    let items = [(Icon::Person, "Perfil", false), (Icon::Info, "Dicas de segurança", true)];
+    for (i, (icon, label, tips)) in items.into_iter().enumerate() {
+        let c = egui::pos2(mid + if i == 0 { -80.0 } else { 80.0 }, rect.top() + 246.0);
+        let hit = egui::Rect::from_center_size(c + vec2(0.0, 8.0), vec2(150.0, 60.0));
+        if ui.interact(hit, ui.id().with(("intro", i)), Sense::click()).clicked() {
+            open = Some(tips);
+        }
+        theme::paint_icon(ui, icon, c, 26.0, theme::TEXT);
+        theme::paint_text_fit(ui, c + vec2(0.0, 28.0), label, 13.0, theme::TEXT, 150.0);
+    }
+    open
 }
 
 enum Tap {

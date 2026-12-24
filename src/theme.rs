@@ -8,6 +8,10 @@ use eframe::egui::{
 use crate::anim;
 
 // Paleta estritamente preto e branco (tons de cinza no meio).
+/// @usuário do dono do app: a única conta com selo. O nome de exibição não serve, qualquer um pode usar.
+pub const OWNER: &str = "bruno";
+pub const VERIFIED: Color32 = Color32::from_rgb(0, 149, 246);
+
 pub const BG: Color32 = Color32::BLACK;
 pub const SURFACE: Color32 = Color32::from_rgb(16, 16, 16);
 pub const SURFACE_HI: Color32 = Color32::from_rgb(32, 32, 32);
@@ -552,6 +556,40 @@ pub fn paint_text_fit(ui: &Ui, center: Pos2, text: &str, size: f32, color: Color
             .layout_no_wrap(text.to_string(), FontId::proportional(font), color);
     }
     ui.painter().galley(center - galley.size() / 2.0, galley, color);
+}
+
+/// Selo azul de verificado.
+pub fn paint_verified(ui: &Ui, center: Pos2, size: f32) {
+    let p = ui.painter();
+    let r = size / 2.0;
+    p.circle_filled(center, r * 0.86, VERIFIED);
+    for i in 0..10 {
+        let a = i as f32 * std::f32::consts::TAU / 10.0;
+        p.circle_filled(center + eframe::egui::vec2(a.cos(), a.sin()) * (r * 0.72), r * 0.28, VERIFIED);
+    }
+    let at = |x: f32, y: f32| center + eframe::egui::vec2(x, y) * r;
+    let s = eframe::egui::Stroke::new(size * 0.11, Color32::WHITE);
+    p.line_segment([at(-0.42, 0.02), at(-0.12, 0.32)], s);
+    p.line_segment([at(-0.12, 0.32), at(0.44, -0.28)], s);
+}
+
+/// Nome centralizado em `center`, com o selo ao lado se for a conta do dono.
+pub fn paint_name(ui: &Ui, center: Pos2, name: &str, username: &str, size: f32, max_w: f32) {
+    let badge = if username == OWNER { size * 0.95 + 6.0 } else { 0.0 };
+    let mut job = LayoutJob::single_section(
+        name.to_string(),
+        eframe::egui::TextFormat::simple(FontId::proportional(size), TEXT),
+    );
+    job.wrap.max_width = max_w - badge;
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = ui.painter().layout_job(job);
+    let w = galley.size().x;
+    let left = center.x - (w + badge) / 2.0;
+    ui.painter().galley(eframe::egui::pos2(left, center.y - galley.size().y / 2.0), galley, TEXT);
+    if badge > 0.0 {
+        paint_verified(ui, eframe::egui::pos2(left + w + 6.0 + size * 0.475, center.y), size * 0.95);
+    }
 }
 
 pub fn muted(text: impl Into<String>) -> RichText {
