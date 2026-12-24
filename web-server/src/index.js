@@ -471,6 +471,9 @@ const PRIVATE = [
   ["DELETE", /^\/notes\/(\d+)\/editors\/([a-z0-9_.]+)$/, removeEditor],
 ];
 import { notify } from "./push.js";
+import wire from "./groups.js";
+
+wire(PRIVATE, { json, fail, body, str, username, userByName, ownMedia, dropMedia, limit, attempt, now, notify });
 
 export default {
   async fetch(req, env, exec) {

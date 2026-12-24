@@ -48,7 +48,7 @@ function setup(form) {
       mic.textContent = "…"; mic.disabled = true; cancel.hidden = true;
       try {
         const { id } = await send("/media", "PUT", new Blob(parts, { type: "audio/mp4" }), "audio/mp4");
-        await send("/messages", "POST", JSON.stringify({ to, text: `🎤 Áudio #${id}` }), "application/json");
+        await send("/messages", "POST", JSON.stringify({ ...(to.startsWith("#") ? { group: Number(to.slice(1)) } : { to }), text: `🎤 Áudio #${id}` }), "application/json");
       } catch (e) { alert(`Áudio não enviado. ${e.message}`); }
       idle();
     };
@@ -59,9 +59,9 @@ function setup(form) {
   form.lastElementChild.before(cancel, mic);
 }
 function scan() {
-  document.querySelectorAll("form.send:not(:has(.mic))").forEach(setup);
+  document.querySelectorAll("form.send:has(textarea):not(:has(.mic))").forEach(setup);
   document.querySelectorAll(".msg").forEach((m) => {
-    const t = m.firstChild, found = t?.nodeType === 3 && t.data.match(RE);
+    const t = [...m.childNodes].find((n) => n.nodeType === 3), found = t?.data.match(RE);
     if (found && found[0] === t.data) t.replaceWith(player(found[1]));
   });
   document.querySelectorAll(".row small").forEach((s) => { if (RE.test(s.textContent)) s.textContent = s.textContent.replace(RE, "🎤 Áudio"); });

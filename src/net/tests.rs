@@ -89,3 +89,27 @@ fn conta_mensagens_midias_e_anotacoes() {
     wait(&b, |e| matches!(e, Event::NoteError(_)).then_some(()));
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+#[ignore = "precisa de CALL_ME_TEST_SERVER"]
+fn grupos() {
+    let server = std::env::var("CALL_ME_TEST_SERVER").unwrap();
+    let dir = std::env::temp_dir().join(format!("callme-g{}", crate::data::now_nanos()));
+    fs::create_dir_all(&dir).unwrap();
+    let n = crate::data::now_nanos() % 1_000_000;
+    let (ana, bia) = (format!("gana{n}"), format!("gbia{n}"));
+    let a = account(&server, &ana, &dir);
+    let b = account(&server, &bia, &dir);
+    let body = Some(json!({ "name": "Turma", "members": [bia] }));
+    a.send(Command::Group { method: "POST", path: "/groups".into(), body, photo: None });
+    let group = wait(&a, |e| match e {
+        Event::Group(g) => Some(g.unwrap().unwrap()),
+        _ => None,
+    });
+    assert!(group.admin && group.members.len() == 2);
+    a.send(Command::Send { local: "1".into(), to: format!("#{}", group.id), text: "oi turma".into() });
+    wait(&b, |e| match e {
+        Event::Sync(s) => s.messages.iter().any(|m| m.text == "oi turma" && m.group == Some(group.id)).then_some(()),
+        _ => None,
+    });
+}

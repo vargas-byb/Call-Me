@@ -1,3 +1,4 @@
+pub mod groups;
 mod calls;
 mod chats;
 mod composer;

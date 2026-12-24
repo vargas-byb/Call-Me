@@ -208,7 +208,7 @@ async function start() {
 
 /* ------------------------------------------------------------ Mensagens -- */
 
-let queue = Promise.resolve();
+let queue = Promise.resolve(), shownGroup = "";
 /** As sincronizações rodam em fila, para uma não atropelar a outra. */
 function sync() {
   const result = queue.then(pull);
@@ -220,7 +220,7 @@ async function pull() {
   const mine = epoch;
   let changed = false, data;
   do {
-    data = await api(`/sync?after=${last}&rev=${rev}`);
+    data = await api(`/sync?g=1&after=${last}&rev=${rev}`);
     if (mine !== epoch) return false;
     me = data.me;
     data.users.forEach((u) => {
@@ -228,6 +228,7 @@ async function pull() {
       if (old && (old.name !== u.name || old.photo !== u.photo)) changed = true;
       users.set(u.username, u);
     });
+    if (setGroups(data.groups ?? [])) changed = true;
     if (data.messages.length) { messages.push(...data.messages.filter((m) => !m.deleted)); last = data.messages.at(-1).id; changed = true; }
     for (const c of data.changes ?? []) {
       const m = messages.find((x) => x.id === c.id);
@@ -240,9 +241,9 @@ async function pull() {
   } while (data.more);
   return changed;
 }
-const other = (m) => (m.from === me.username ? m.to : m.from);
+const other = (m) => (m.group ? groupKey(m.group) : m.from === me.username ? m.to : m.from);
 const saveRead = () => local.set(`read:${me.username}`, JSON.stringify(read));
-const unread = (name) => messages.filter((m) => m.from === name && name !== me.username && m.id > (read[name] ?? 0)).length;
+const unread = (name) => messages.filter((m) => other(m) === name && m.from !== me.username && !m.sys && m.id > (read[name] ?? 0)).length;
 
 function markRead(peer) {
   if (document.hidden) return;
@@ -319,7 +320,7 @@ function render() {
 function chats(shell, peer) {
   const search = el("input", { placeholder: "Buscar ou @usuário + Enter", ariaLabel: "Buscar conversa ou usuário", autocapitalize: "none", enterKeyHint: "search" });
   const form = el("form", { className: "search" }, icon("search"), search);
-  const list = el("div", { className: "list" }, el("h1", { textContent: "Conversas" }), form);
+  const list = el("div", { className: "list" }, el("h1", { textContent: "Conversas" }), form, button("+ Novo grupo", newGroup, "btn ghost"));
   search.oninput = () => fillList(list, peer);
   form.onsubmit = (e) => {
     e.preventDefault();
@@ -331,6 +332,7 @@ function chats(shell, peer) {
   };
   const main = el("div", { className: "main chat" });
   shell.append(list, main);
+  shownGroup = JSON.stringify(users.get(peer));
   shell.classList.toggle("open", !!peer);
   if (peer) markRead(peer);
   fillList(list, peer);
@@ -339,6 +341,7 @@ function chats(shell, peer) {
       el("h2", { textContent: "Call-Me Web" }), el("p", { textContent: "Escolha uma conversa ou procure alguém pelo @usuário." })));
   }
   const u = users.get(peer);
+  if (!u && peer.startsWith("#")) return back("conversas");
   if (!u) {
     // Endereço aberto direto, sem conversa anterior com a pessoa.
     main.append(el("div", { className: "empty", textContent: "Carregando…" }));
@@ -368,7 +371,17 @@ function chats(shell, peer) {
     input.value = ""; drafts.delete(peer); grow();
     deliver({ key: ++sequence, to: peer, text });
   };
-  main.append(el("div", { className: "head" }, iconButton("back", "Voltar", () => back("conversas"), "icon back"), person(u.name, u.username, u.photo)), box, send);
+  const head = el("div", { className: "head" }, iconButton("back", "Voltar", () => back("conversas"), "icon back"));
+  if (u.group) {
+    const info = button("", () => groupInfo(peer), "group-head");
+    info.append(avatar(u.name, u.photo), el("span", { className: "who" }, el("b", { textContent: u.name }),
+      el("small", { textContent: u.group.out ? "Você saiu deste grupo" : u.group.members.map((m) => (m.username === me.username ? "Você" : m.name)).join(", ") })));
+    head.append(info);
+    if (u.group.out || (u.group.sendAdmins && !u.group.admin)) {
+      send.replaceChildren(note(u.group.out ? "Você não participa mais deste grupo." : "Só admins podem enviar mensagens."));
+    }
+  } else head.append(person(u.name, u.username, u.photo));
+  main.append(head, box, send);
   fillMessages(box, peer, true);
   grow();
   if (!touch) input.focus();
@@ -398,7 +411,7 @@ async function deliver(item) {
   if (!pending.includes(item)) pending.push(item);
   redraw(true);
   try {
-    await api("/messages", "POST", { to: item.to, text: item.text });
+    await api("/messages", "POST", item.to.startsWith("#") ? { group: Number(item.to.slice(1)), text: item.text } : { to: item.to, text: item.text });
   } catch (e) {
     if (mine !== epoch) return;
     item.failed = true; redraw(); toast(e.message);
@@ -412,6 +425,8 @@ async function deliver(item) {
 
 function redraw(toBottom = false) {
   const { tab, arg } = route();
+  // Nome, foto ou permissões do grupo aberto mudaram: refaz a tela (o rascunho fica guardado).
+  if (tab === "conversas" && arg.startsWith("#") && JSON.stringify(users.get(arg)) !== shownGroup) return render();
   if (tab === "conversas") {
     const list = app.querySelector(".list"), box = app.querySelector(".msgs");
     if (arg) markRead(arg);
@@ -426,7 +441,8 @@ function fillList(list, peer) {
   const latest = new Map();
   messages.forEach((m) => latest.set(other(m), m));
   let names = [...latest.keys()].sort((a, b) => latest.get(b).id - latest.get(a).id);
-  if (peer && users.has(peer) && !latest.has(peer)) names.unshift(peer);
+  for (const key of users.keys()) if (key.startsWith("#") && !latest.has(key)) names.unshift(key);
+  if (peer && !peer.startsWith("#") && users.has(peer) && !latest.has(peer)) names.unshift(peer);
   const term = list.querySelector("input").value.trim().replace(/^@/, "").toLowerCase();
   if (term) names = names.filter((n) => n.includes(term) || users.get(n)?.name.toLowerCase().includes(term));
   if (!names.length) list.append(note(term ? "Aperte Enter para procurar esse @usuário." : "Nenhuma conversa ainda."));
@@ -434,7 +450,7 @@ function fillList(list, peer) {
     const row = button("", () => go(`conversas/${n}`), n === peer ? "row on" : "row");
     const u = users.get(n), m = latest.get(n), count = unread(n);
     row.append(avatar(u?.name ?? n, u?.photo), el("span", { className: "who" }, el("b", { textContent: u?.name ?? n }),
-      el("small", { textContent: m ? (m.from === me.username ? "Você: " : "") + m.text : "" })),
+      el("small", { textContent: m ? m.sys ? sysText(m) : (m.from === me.username ? "Você: " : m.group ? `${nameOf(m.from)}: ` : "") + m.text : "" })),
       el("span", { className: "meta" }, el("time", { textContent: m ? (day(m.ts) === "Hoje" ? hour(m.ts) : day(m.ts)) : "" }),
         count > 0 && el("i", { className: "badge", textContent: count > 99 ? "99+" : count, ariaLabel: `${count} não lidas` })));
     list.append(row);
@@ -449,8 +465,9 @@ function fillMessages(box, peer, toBottom) {
   const nodes = messages.filter((m) => other(m) === peer).flatMap((m) => {
     const d = day(m.ts), sep = d !== previous && el("div", { className: "day", textContent: d });
     previous = d;
+    if (m.sys) { const line = el("div", { className: "day", textContent: sysText(m) }); return sep ? [sep, line] : [line]; }
     const mine = m.from === me.username;
-    const bubble = el("div", { className: mine ? "msg me" : "msg" }, ...linkify(m.text),
+    const bubble = el("div", { className: mine ? "msg me" : "msg" }, m.group && !mine && el("b", { className: "author", textContent: nameOf(m.from) }), ...linkify(m.text),
       el("time", { textContent: `${m.edited ? "editada · " : ""}${hour(m.ts)}` }));
     if (mine) {
       // Toque (ou clique) na própria mensagem mostra Editar e Apagar.
@@ -472,6 +489,138 @@ function fillMessages(box, peer, toBottom) {
   if (!nodes.length) nodes.push(note("Mande a primeira mensagem."));
   box.replaceChildren(...nodes);
   box.scrollTop = stick ? box.scrollHeight : top;
+}
+
+/* ------------------------------------------------------------- Grupos -- */
+
+// A conversa de um grupo usa a chave "#id".
+const groupKey = (id) => `#${id}`;
+
+function setGroups(list) {
+  let changed = false;
+  const keys = new Set(list.map((g) => groupKey(g.id)));
+  for (const key of users.keys()) if (key.startsWith("#") && !keys.has(key)) { users.delete(key); changed = true; }
+  for (const g of list) {
+    const key = groupKey(g.id);
+    const entry = { username: key, name: g.name, photo: g.photo, group: g };
+    if (JSON.stringify(users.get(key)) !== JSON.stringify(entry)) { users.set(key, entry); changed = true; }
+  }
+  return changed;
+}
+
+/** "adicionou @bia" vira "Ana adicionou Bia". */
+const nameOf = (u) => (u === me.username ? "Você" : users.get(u)?.name ?? `@${u}`);
+const sysText = (m) => `${nameOf(m.from)} ${m.text.replace(/@([a-z0-9_.]{3,20})/g, (_, u) => (u === me.username ? "você" : nameOf(u)))}`;
+
+function modal(title) {
+  document.querySelector("dialog.group")?.remove();
+  const body = el("div", { className: "modal-body" });
+  const d = el("dialog", { className: "group" },
+    el("div", { className: "modal-head" }, el("h2", { textContent: title }), button("Fechar", () => d.close(), "link")), body);
+  d.onclose = () => d.remove();
+  document.body.append(d);
+  d.showModal();
+  return { d, body };
+}
+
+/** Escolhe pessoas digitando o @usuário, como ao começar uma conversa. */
+function picker(skip = []) {
+  const chosen = new Map();
+  const input = el("input", { placeholder: "@usuário + Enter", autocapitalize: "none", spellcheck: false, ariaLabel: "Adicionar pessoa" });
+  const chips = el("div", { className: "chips" }), found = el("div", { className: "found" });
+  const blocked = new Set([me.username, ...skip]);
+  const draw = () => {
+    chips.replaceChildren(...[...chosen.values()].map((u) => button(`@${u.username} ✕`, () => { chosen.delete(u.username); draw(); }, "chip")));
+    const term = input.value.trim().replace(/^@/, "").toLowerCase();
+    found.replaceChildren(...[...users.values()]
+      .filter((u) => !u.group && !blocked.has(u.username) && !chosen.has(u.username) && (u.username.includes(term) || u.name.toLowerCase().includes(term)))
+      .slice(0, 6).map((u) => {
+        const row = button("", () => add(u), "row");
+        row.append(avatar(u.name, u.photo), el("span", { className: "who" }, el("b", { textContent: u.name }), el("small", { textContent: `@${u.username}` })));
+        return row;
+      }));
+  };
+  const add = (u) => {
+    if (blocked.has(u.username)) return toast("Essa pessoa já está no grupo.");
+    chosen.set(u.username, u); input.value = ""; draw(); input.focus();
+  };
+  input.oninput = draw;
+  input.onkeydown = (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    if (input.value.trim()) run(async () => add(await api(`/users?q=${encodeURIComponent(input.value.trim())}`)));
+  };
+  draw();
+  return { node: el("div", { className: "picker" }, chips, input, found), names: () => [...chosen.keys()] };
+}
+
+async function saveGroup(path, method, data) {
+  const g = await api(path, method, data);
+  await sync();
+  redraw();
+  return g;
+}
+
+function newGroup() {
+  const { d, body } = modal("Novo grupo");
+  const name = el("input", { maxLength: 50 }), file = el("input", { type: "file", accept: "image/*" }), who = picker();
+  body.append(field("Nome do grupo", name), field("Foto do grupo (opcional)", file), who.node,
+    button("Criar grupo", async () => {
+      if (!name.value.trim()) throw new Error("Dê um nome ao grupo.");
+      if (!who.names().length) throw new Error("Adicione pelo menos uma pessoa.");
+      const data = { name: name.value, members: who.names() };
+      if (file.files[0]) data.photo = await upload(file.files[0], 640);
+      const g = await saveGroup("/groups", "POST", data);
+      d.close(); go(`conversas/${groupKey(g.id)}`);
+    }));
+}
+
+function groupInfo(key) {
+  const g = users.get(key)?.group;
+  if (!g) return;
+  const { d, body } = modal("Dados do grupo");
+  const path = `/groups/${g.id}`;
+  const change = async (p, method, data) => { await saveGroup(p, method, data); groupInfo(key); };
+  const canEdit = !g.out && (g.admin || !g.editAdmins);
+  body.append(el("div", { className: "profile" }, avatar(g.name, g.photo), el("h2", { textContent: g.name }),
+    note(g.out ? "Você não participa mais deste grupo." : `${g.members.length} participantes`)));
+  if (canEdit) {
+    const name = el("input", { value: g.name, maxLength: 50 }), about = el("textarea", { value: g.about, maxLength: 500, rows: 2 });
+    const file = el("input", { type: "file", accept: "image/*" });
+    body.append(field("Nome do grupo", name), field("Descrição", about), field("Trocar foto", file),
+      button("Salvar", async () => {
+        const data = { name: name.value, about: about.value };
+        if (file.files[0]) data.photo = await upload(file.files[0], 640);
+        await change(path, "PUT", data); toast("Salvo.", true);
+      }),
+      g.photo && button("Remover foto", () => change(path, "PUT", { photo: null }), "link"));
+  } else if (g.about) body.append(el("p", { textContent: g.about }));
+  if (g.admin) {
+    const toggle = (label, flag) => {
+      const box = el("input", { type: "checkbox", checked: g[flag], onchange: () => run(() => change(path, "PUT", { [flag]: box.checked })) });
+      return el("label", { className: "check" }, box, label);
+    };
+    const who = picker(g.members.map((m) => m.username));
+    body.append(toggle("Só admins editam os dados do grupo", "editAdmins"), toggle("Só admins enviam mensagens", "sendAdmins"),
+      el("h3", { textContent: "Adicionar participantes" }), who.node,
+      button("Adicionar", async () => { if (who.names().length) await change(`${path}/members`, "POST", { members: who.names() }); }));
+  }
+  for (const m of g.members) {
+    const mine = m.username === me.username, owner = m.username === g.creator;
+    body.append(el("div", { className: "member" },
+      person(mine ? "Você" : m.name, m.username, m.photo),
+      m.admin && el("i", { className: "tag", textContent: "Admin" }),
+      !mine && button("Conversar", () => { users.set(m.username, m); d.close(); go(`conversas/${m.username}`); }, "link"),
+      g.admin && !mine && !owner && button(m.admin ? "Tirar admin" : "Tornar admin", () => change(`${path}/members/${m.username}`, "PUT", { admin: !m.admin }), "link"),
+      g.admin && !mine && !owner && button("Remover", async () => {
+        if (confirm(`Remover ${m.name} do grupo?`)) await change(`${path}/members/${m.username}`, "DELETE");
+      }, "link danger")));
+  }
+  body.append(g.out
+    ? button("Apagar grupo da lista", async () => { await saveGroup(path, "DELETE"); d.close(); go("conversas"); }, "link danger")
+    : button("Sair do grupo", async () => {
+      if (confirm("Sair do grupo?")) await change(`${path}/members/${me.username}`, "DELETE");
+    }, "link danger"));
 }
 
 /* --------------------------------------------------------------- Mídias -- */

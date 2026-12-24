@@ -19,6 +19,30 @@ pub struct Profile {
 }
 
 #[derive(Serialize, Deserialize, Clone)]
+pub struct Member {
+    pub username: String,
+    pub name: String,
+    pub photo: Option<String>,
+    pub admin: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Group {
+    pub id: u64,
+    pub name: String,
+    pub about: String,
+    pub photo: Option<String>,
+    pub creator: String,
+    /// Saiu ou foi removido.
+    pub out: bool,
+    pub admin: bool,
+    pub edit_admins: bool,
+    pub send_admins: bool,
+    pub members: Vec<Member>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Message {
     /// Número no servidor; 0 enquanto não foi enviada.
     pub sid: u64,
@@ -31,6 +55,12 @@ pub struct Message {
     pub edited: bool,
     #[serde(default)]
     pub audio: Option<Audio>,
+    /// @usuário de quem enviou (usado nos grupos).
+    #[serde(default)]
+    pub author: String,
+    /// Aviso do grupo ("fulano saiu").
+    #[serde(default)]
+    pub system: bool,
     /// Na fila, ainda não entregue ao servidor.
     #[serde(default)]
     pub pending: bool,
@@ -143,6 +173,7 @@ pub struct Store {
     pub last: u64,
     pub rev: u64,
     pub chats: Vec<Chat>,
+    pub groups: Vec<Group>,
     pub posts: Vec<Post>,
     pub notes: Vec<Note>,
     pub text_scale: f32,

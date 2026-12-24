@@ -30,6 +30,7 @@
 | | |
 |---|---|
 | 💬 **Conversas** | Chat com áudio (pausar, excluir, enviar), emojis por categoria, editar e apagar; mensagens somem após 7 dias |
+| 👥 **Grupos** | Nome, foto e descrição, admins, permissões e até 256 pessoas, no app e na web |
 | 🖼️ **Mídias** | Feed com foto, GIF ou vídeo, título, legenda e curtidas |
 | 📝 **Anotações** | Bloco de notas em que só o dono e os editores adicionados alteram |
 | 📞 **Ligações** | Em breve |

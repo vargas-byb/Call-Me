@@ -136,6 +136,8 @@ impl CallMeApp {
             ts: data::now(),
             edited: false,
             audio,
+            author: String::new(),
+            system: false,
             pending: true,
             failed: false,
         });

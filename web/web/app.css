@@ -84,3 +84,11 @@ small{color:var(--mu)}
 }
 .msg-actions{display:flex;gap:14px;justify-content:flex-end;margin-top:4px}
 .msg-actions .link{color:inherit;text-decoration:underline;font-size:13px}
+dialog.group{width:min(460px,100% - 24px);max-height:88dvh;padding:0;border:1px solid var(--hi);border-radius:18px;background:var(--surf);color:var(--tx)}
+dialog.group::backdrop{background:#000a}
+.modal-head{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;position:sticky;top:0;background:var(--surf);z-index:1}.modal-head h2{margin:0;font-size:20px}
+.modal-body{display:flex;flex-direction:column;gap:12px;padding:0 18px 18px}
+.picker{display:flex;flex-direction:column;gap:8px}.chips{display:flex;flex-wrap:wrap;gap:6px}.chip{background:var(--hi);color:var(--tx);border:0;border-radius:99px;padding:6px 12px;cursor:pointer}
+.member{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.member .by{flex:1;margin:0}.tag{font-style:normal;font-size:11px;border:1px solid var(--mu);color:var(--mu);border-radius:6px;padding:1px 6px}
+.group-head{display:flex;gap:12px;align-items:center;flex:1;min-width:0;background:none;border:0;color:inherit;text-align:left;font:inherit;cursor:pointer}.group-head .who{display:flex;flex-direction:column;min-width:0}.group-head small{color:var(--mu);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.msg .author{display:block;font-size:12px;opacity:.7}

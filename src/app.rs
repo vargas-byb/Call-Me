@@ -15,6 +15,7 @@ use crate::{
     data::{self, Chat, MediaKind, MediaRef, Note, Profile, Store},
     net::{self, Command, Net},
     platform::{self, Picked},
+    screens::groups::{group_id, GroupDialog},
     theme::{self, Icon},
 };
 
@@ -32,6 +33,7 @@ pub enum Tab {
 pub enum PickFor {
     PostMedia,
     Avatar,
+    GroupPhoto,
 }
 
 #[derive(Default)]
@@ -52,6 +54,8 @@ pub struct ChatUi {
     /// Posição da mensagem com o menu aberto / em edição.
     pub menu: Option<String>,
     pub editing: Option<String>,
+    /// Diálogo de grupo aberto.
+    pub group: Option<GroupDialog>,
     pub emoji_open: bool,
     pub emoji_tab: usize,
     /// 0 = emojis, 1 = GIF, 2 = figurinhas.
@@ -298,6 +302,7 @@ impl CallMeApp {
             Event::Sync(sync) => self.on_sync(sync),
             Event::Status(s) => self.net_status = s,
             Event::Found(result) => self.on_found(result),
+            Event::Group(result) => self.group_saved(result),
             Event::Sent { local, result } => {
                 for m in self.store.chats.iter_mut().flat_map(|c| &mut c.messages) {
                     if m.id == local {
@@ -386,6 +391,13 @@ impl CallMeApp {
         let me = sync.me.username.clone();
         self.store.profile = Some(sync.me);
         let changed = !sync.messages.is_empty() || !sync.changes.is_empty() || !sync.users.is_empty();
+        let groups = sync.groups;
+        let ids: HashSet<u64> = groups.iter().map(|g| g.id).collect();
+        self.store.groups.retain(|g| ids.contains(&g.id));
+        self.store.chats.retain(|c| group_id(&c.peer).is_none_or(|id| ids.contains(&id)));
+        for g in groups {
+            self.upsert_group(g);
+        }
         let users: HashMap<String, Profile> = sync.users.into_iter().map(|u| (u.username.clone(), u)).collect();
         for c in &mut self.store.chats {
             if let Some(u) = users.get(&c.peer) {
@@ -399,8 +411,12 @@ impl CallMeApp {
                 continue;
             }
             let from_me = w.from == me;
-            let peer = if from_me { &w.to } else { &w.from };
-            let i = self.chat_with(peer, users.get(peer));
+            let peer = match w.group {
+                Some(g) => format!("#{g}"),
+                None if from_me => w.to.clone(),
+                None => w.from.clone(),
+            };
+            let i = self.chat_with(&peer, users.get(&peer));
             if self.store.chats[i].messages.iter().any(|m| m.sid == w.id) {
                 continue;
             }
@@ -418,6 +434,8 @@ impl CallMeApp {
                 ts: w.ts,
                 edited: w.edited != 0,
                 audio,
+                author: w.from,
+                system: w.sys != 0,
                 pending: false,
                 failed: false,
             });
@@ -480,6 +498,9 @@ impl CallMeApp {
     }
 
     fn on_found(&mut self, result: Result<Profile, String>) {
+        if self.chat.group.as_ref().is_some_and(|d| d.searching) {
+            return self.group_found(result);
+        }
         if !self.chat.new_dialog || !std::mem::take(&mut self.chat.searching) {
             return;
         }
@@ -540,6 +561,13 @@ impl CallMeApp {
                 }
                 self.media.attached = Some(MediaRef { path: p.path, kind });
                 self.media.status = None;
+            }
+            Some(PickFor::GroupPhoto) if self.chat.group.is_some() => {
+                if let Some(d) = self.chat.group.as_mut() {
+                    if let Some(old) = d.photo.replace(p.path) {
+                        data::remove_media_file(&old);
+                    }
+                }
             }
             Some(PickFor::Avatar) if self.me.editing => {
                 self.discard_new_photo();
@@ -840,6 +868,10 @@ impl CallMeApp {
 
     /// Botão voltar: fecha diálogo ou tela de detalhe; na raiz, sai para o celular.
     pub fn go_back(&mut self) {
+        if self.chat.group.is_some() {
+            self.close_group_dialog();
+            return;
+        }
         if self.chat.new_dialog {
             self.chat.new_dialog = false;
             return;

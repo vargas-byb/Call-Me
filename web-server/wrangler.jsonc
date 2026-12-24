@@ -15,6 +15,7 @@
     { "pattern": "call-me.app.br/posts*", "zone_name": "call-me.app.br" },
     { "pattern": "call-me.app.br/comments*", "zone_name": "call-me.app.br" },
     { "pattern": "call-me.app.br/notes*", "zone_name": "call-me.app.br" },
+    { "pattern": "call-me.app.br/groups*", "zone_name": "call-me.app.br" },
     { "pattern": "call-me.app.br/push*", "zone_name": "call-me.app.br" }
   ],
   "d1_databases": [{ "binding": "DB", "database_name": "call-me", "database_id": "ba5aa12f-22e5-407f-818b-c1f5f4f29609" }],

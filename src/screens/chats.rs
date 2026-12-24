@@ -11,6 +11,7 @@ use crate::{
     data::{self, Chat, Message, Profile},
     net,
     platform,
+    screens::groups::group_id,
     theme::{self, Icon},
 };
 
@@ -83,6 +84,7 @@ impl CallMeApp {
             self.chat.open = Some(id);
         }
         self.new_chat_dialog(ui);
+        self.ui_group_dialog(ui);
     }
 
     fn new_chat_dialog(&mut self, ui: &mut Ui) {
@@ -91,6 +93,7 @@ impl CallMeApp {
         }
         let mut create = false;
         let mut cancel = false;
+        let mut group = false;
         let width = (ui.ctx().content_rect().width() - 64.0).min(300.0);
         let modal = Modal::new(egui::Id::NULL.with("new_chat")).show(ui.ctx(), |ui| {
             ui.set_width(width);
@@ -113,6 +116,10 @@ impl CallMeApp {
                 ui.label(theme::muted(e));
             }
             ui.add_space(8.0);
+            if theme::pill_button_colored(ui, "Novo grupo", width, 46.0, true, theme::SURFACE_HI, theme::TEXT).clicked() {
+                group = true;
+            }
+            ui.add_space(6.0);
             let bw = (width - ui.spacing().item_spacing.x) / 2.0;
             ui.horizontal(|ui| {
                 if theme::pill_button_colored(ui, "Cancelar", bw, 46.0, true, theme::SURFACE_HI, theme::TEXT)
@@ -131,6 +138,10 @@ impl CallMeApp {
         }
         if cancel {
             self.chat.new_dialog = false;
+        }
+        if group {
+            self.chat.new_dialog = false;
+            self.open_group_dialog(None);
         }
         let name = self.chat.new_name.trim().to_string();
         if create && !name.is_empty() && !self.chat.searching {
@@ -159,9 +170,15 @@ impl CallMeApp {
             return;
         };
         let name = self.store.chats[idx].name.clone();
-        let subtitle = format!("@{}", self.store.chats[idx].peer);
+        let gid = group_id(&self.store.chats[idx].peer);
+        let subtitle = match gid.and_then(|g| self.group(g)) {
+            Some(g) if g.out => "Você saiu deste grupo".to_string(),
+            Some(g) => format!("{} participantes · toque para ver", g.members.len()),
+            None => format!("@{}", self.store.chats[idx].peer),
+        };
         let photo = self.store.chats[idx].photo.as_deref().map(|p| self.media_path(p, "jpg"));
         let mut back = false;
+        let mut info = false;
         Panel::top("chat_header")
             .show_separator_line(false)
             .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(8, 8)))
@@ -170,11 +187,12 @@ impl CallMeApp {
                     if theme::icon_button(ui, Icon::Back, 44.0, None, theme::TEXT).clicked() {
                         back = true;
                     }
-                    theme::avatar(ui, &name, photo.as_deref(), 40.0);
-                    ui.vertical(|ui| {
+                    info |= theme::avatar(ui, &name, photo.as_deref(), 40.0).interact(egui::Sense::click()).clicked();
+                    let text = ui.vertical(|ui| {
                         ui.add(egui::Label::new(RichText::new(&name).size(19.0).strong()).truncate());
                         ui.label(RichText::new(&subtitle).size(12.0).color(theme::MUTED));
                     });
+                    info |= text.response.interact(egui::Sense::click()).clicked();
                 });
                 let r = ui.max_rect();
                 ui.painter().hline(
@@ -184,7 +202,19 @@ impl CallMeApp {
                 );
             });
 
-        self.ui_composer(ui, idx);
+        let blocked = gid.and_then(|g| self.group(g)).and_then(|g| match (g.out, g.send_admins && !g.admin) {
+            (true, _) => Some("Você não participa mais deste grupo."),
+            (_, true) => Some("Só admins podem enviar mensagens."),
+            _ => None,
+        });
+        match blocked {
+            Some(text) => {
+                Panel::bottom("chat_blocked")
+                    .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(12, 14)))
+                    .show(ui, |ui| ui.vertical_centered(|ui| ui.label(theme::muted(text))));
+            }
+            None => self.ui_composer(ui, idx),
+        }
 
         let mut menu = None;
         let mut play = None;
@@ -220,6 +250,15 @@ impl CallMeApp {
                                 .as_ref()
                                 .filter(|a| self.chat.playing.as_ref() == Some(&a.path))
                                 .map(|a| platform::play_pos() as f32 / (if a.secs == 0 { 60 } else { a.secs } * 1000) as f32);
+                            if m.system {
+                                let text = self.system_text(&m.author, &m.text);
+                                ui.vertical_centered(|ui| ui.label(RichText::new(text).size(12.5).color(theme::MUTED)));
+                                ui.add_space(4.0);
+                                continue;
+                            }
+                            if gid.is_some() && !m.from_me {
+                                ui.label(RichText::new(self.name_of(&m.author)).size(12.5).strong().color(theme::MUTED));
+                            }
                             let tap = if order > 0 && pop.is_none() {
                                 anim::reveal(ui, self.entered, order, |ui| bubble(ui, m, None, playing))
                             } else {
@@ -249,6 +288,10 @@ impl CallMeApp {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
         }
         self.message_menu(ui, idx);
+        if info && gid.is_some() {
+            self.open_group_dialog(gid);
+        }
+        self.ui_group_dialog(ui);
         if back {
             self.leave_chat();
             self.chat.open = None;
@@ -296,6 +339,7 @@ fn chat_row(ui: &mut Ui, chat: &Chat, photo: Option<&str>) -> egui::Response {
         right - x - tw - 10.0,
     );
     let preview = match last {
+        Some(m) if m.system => "Atualização do grupo".to_string(),
         Some(m) => {
             let body = if m.audio.is_some() { "🎤 Áudio" } else { m.text.as_str() };
             if m.from_me {

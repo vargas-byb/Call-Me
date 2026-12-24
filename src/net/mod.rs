@@ -19,7 +19,7 @@ use std::{
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 
-use crate::data::{Comment, Note, Post, Profile};
+use crate::data::{Comment, Group, Note, Post, Profile};
 
 const DEFAULT_SERVER: &str = "https://call-me.app.br";
 const MAX_MEDIA: u64 = 25 * 1024 * 1024;
@@ -37,6 +37,10 @@ pub struct WireMessage {
     pub id: u64,
     pub from: String,
     pub to: String,
+    #[serde(default)]
+    pub group: Option<u64>,
+    #[serde(default)]
+    pub sys: u8,
     pub text: String,
     pub ts: i64,
     #[serde(default)]
@@ -56,6 +60,8 @@ pub struct Change {
 #[derive(Deserialize)]
 pub struct Sync {
     pub me: Profile,
+    #[serde(default)]
+    pub groups: Vec<Group>,
     pub users: Vec<Profile>,
     pub messages: Vec<WireMessage>,
     #[serde(default)]
@@ -78,6 +84,8 @@ pub enum Command {
     Delete(u64),
     /// Desiste de uma mensagem que ainda não saiu.
     Cancel(String),
+    /// Criar ou alterar um grupo; `photo` é um arquivo a enviar antes.
+    Group { method: &'static str, path: String, body: Option<Value>, photo: Option<String> },
     Feed,
     Publish { title: String, caption: String, file: Option<String> },
     Like { id: u64, liked: bool },
@@ -105,6 +113,8 @@ pub enum Event {
     Status(Option<String>),
     Found(Result<Profile, String>),
     Sent { local: String, result: Result<(u64, i64), String> },
+    /// `None` quando o grupo foi apagado da lista.
+    Group(Result<Option<Group>, String>),
     Feed(Vec<Post>),
     Published(Result<(), String>),
     Comments(u64, Vec<Comment>),
@@ -344,7 +354,7 @@ impl Worker {
             }
         }
         loop {
-            let path = format!("/sync?after={}&rev={}", self.last, self.rev);
+            let path = format!("/sync?g=1&after={}&rev={}", self.last, self.rev);
             match self.api.json::<Sync>("GET", &path, None) {
                 Ok(sync) => {
                     self.last = sync.messages.last().map_or(self.last, |m| m.id);
@@ -381,7 +391,11 @@ impl Worker {
     fn deliver(&mut self, command: Command) -> bool {
         let result = match &command {
             Command::Send { to, text, .. } => {
-                self.api.json::<Value>("POST", "/messages", Some(json!({ "to": to, "text": text })))
+                let data = match to.strip_prefix('#').and_then(|id| id.parse::<u64>().ok()) {
+                    Some(group) => json!({ "group": group, "text": text }),
+                    None => json!({ "to": to, "text": text }),
+                };
+                self.api.json::<Value>("POST", "/messages", Some(data))
             }
             Command::Edit { id, text } => {
                 self.api.json::<Value>("PUT", &format!("/messages/{id}"), Some(json!({ "text": text })))
@@ -471,6 +485,17 @@ impl Worker {
                     Err(f) => self.fail(&f, |e| Event::Found(Err(e))),
                 }
             }
+            Command::Group { method, path, body, photo } => self.spawn(move |api, emit, _| {
+                let result = photo.as_deref().map(|f| api.upload(f)).transpose().and_then(|id| {
+                    let mut body = body;
+                    if let (Some(data), Some(id)) = (body.as_mut(), id) {
+                        data["photo"] = json!(id);
+                    }
+                    api.json::<Value>(method, &path, body)
+                });
+                // Apagar da lista devolve um objeto vazio.
+                emit(Event::Group(result.map(|v| serde_json::from_value(v).ok()).map_err(|f| f.text())));
+            }),
             Command::Feed => self.feed(),
             Command::Publish { title, caption, file } => self.spawn(move |api, emit, tx| {
                 let result = file.as_deref().map(|f| api.upload(f)).transpose().and_then(|media| {
