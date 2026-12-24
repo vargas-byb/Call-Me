@@ -2,6 +2,11 @@ plugins {
     id 'com.android.application'
 }
 
+// Sem o arquivo do Firebase o app compila igual, só que sem notificações.
+if (file('google-services.json').exists()) {
+    apply plugin: 'com.google.gms.google-services'
+}
+
 def runNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
 
 android {
@@ -51,6 +56,8 @@ dependencies {
     // Alinha as versões do Kotlin (evita "Duplicate class kotlin.*").
     implementation platform('org.jetbrains.kotlin:kotlin-bom:2.0.21')
     implementation 'androidx.appcompat:appcompat:1.7.1'
+    implementation platform('com.google.firebase:firebase-bom:34.1.0')
+    implementation 'com.google.firebase:firebase-messaging'
     implementation 'androidx.core:core:1.16.0'
     // Versão exigida pelo crate android-activity (não ativar "prefab").
     implementation 'androidx.games:games-activity:4.4.0'

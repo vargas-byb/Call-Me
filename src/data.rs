@@ -8,16 +8,22 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+/// Conta, como o servidor devolve. `photo` é o id da mídia.
 #[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
 pub struct Profile {
+    pub username: String,
     pub name: String,
     pub bio: String,
-    /// Caminho absoluto da foto de perfil (já recortada e reduzida).
     pub photo: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Message {
+    /// Número no servidor; 0 enquanto não foi enviada.
+    pub sid: u64,
+    /// Identificador neste aparelho.
+    pub id: String,
     pub from_me: bool,
     pub text: String,
     pub ts: i64,
@@ -25,22 +31,34 @@ pub struct Message {
     pub edited: bool,
     #[serde(default)]
     pub audio: Option<Audio>,
-    #[serde(default)]
-    pub id: String,
     /// Na fila, ainda não entregue ao servidor.
     #[serde(default)]
     pub pending: bool,
+    /// O servidor recusou.
+    #[serde(default)]
+    pub failed: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Audio {
     pub path: String,
+    /// 0 quando a duração não é conhecida (áudio recebido).
     pub secs: u32,
     /// Alturas das ondas (0 a 100).
     pub levels: Vec<u8>,
+    /// Id da mídia no servidor, para baixar.
+    #[serde(default)]
+    pub media: String,
 }
 
-/// Mensagens somem depois de 7 dias.
+/// Texto que representa um áudio (o mesmo que a web usa).
+pub const AUDIO_PREFIX: &str = "🎤 Áudio #";
+
+pub fn audio_id(text: &str) -> Option<&str> {
+    text.strip_prefix(AUDIO_PREFIX).filter(|id| crate::net::valid_media_id(id))
+}
+
+/// Mensagens somem do aparelho depois de 7 dias.
 const MESSAGE_TTL: i64 = 7 * 24 * 60 * 60;
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -48,9 +66,10 @@ pub struct Chat {
     pub id: u64,
     pub name: String,
     pub messages: Vec<Message>,
-    /// Código Call-Me do contato. Sem código, a conversa fica só neste aparelho.
+    /// @usuário do contato.
+    pub peer: String,
     #[serde(default)]
-    pub peer: Option<String>,
+    pub photo: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +78,7 @@ pub enum MediaKind {
     Video,
 }
 
+/// Arquivo escolhido no aparelho, ainda não publicado.
 #[derive(Serialize, Deserialize, Clone)]
 pub struct MediaRef {
     pub path: String,
@@ -69,20 +89,34 @@ pub struct MediaRef {
 pub struct Post {
     pub id: u64,
     pub author: String,
+    pub author_name: String,
+    pub author_photo: Option<String>,
     pub title: String,
     pub caption: String,
-    pub media: Option<MediaRef>,
+    pub media: Option<String>,
+    pub video: bool,
     pub likes: u32,
+    pub comments: u32,
     pub liked: bool,
     pub ts: i64,
 }
 
-#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Comment {
+    pub id: u64,
+    pub author: String,
+    pub author_name: String,
+    pub text: String,
+    pub ts: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Note {
     pub id: u64,
     pub owner: String,
     pub title: String,
     pub body: String,
+    pub version: u64,
     /// Pessoas, além do dono, que também podem editar.
     pub editors: Vec<String>,
     pub ts: i64,
@@ -103,6 +137,11 @@ pub fn same_name(a: &str, b: &str) -> bool {
 #[serde(default)]
 pub struct Store {
     pub profile: Option<Profile>,
+    /// Sessão na conta (o arquivo fica na área privada do app).
+    pub token: Option<String>,
+    /// Última mensagem e última alteração já recebidas.
+    pub last: u64,
+    pub rev: u64,
     pub chats: Vec<Chat>,
     pub posts: Vec<Post>,
     pub notes: Vec<Note>,
@@ -126,8 +165,9 @@ impl Store {
         self.next_id
     }
 
+    /// Meu @usuário.
     pub fn me(&self) -> &str {
-        self.profile.as_ref().map(|p| p.name.as_str()).unwrap_or("")
+        self.profile.as_ref().map(|p| p.username.as_str()).unwrap_or("")
     }
 
     /// Apaga mensagens vencidas (e seus áudios). Devolve `true` se apagou algo.

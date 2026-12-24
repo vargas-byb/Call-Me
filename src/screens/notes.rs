@@ -10,6 +10,7 @@ use crate::{
     anim,
     app::CallMeApp,
     data::{self, Note},
+    net::Command,
     theme::{self, Icon},
 };
 
@@ -39,7 +40,7 @@ impl CallMeApp {
                 } else {
                     ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                         let me = self.store.me().to_string();
-                        for (pos, n) in self.store.notes.iter().rev().enumerate() {
+                        for (pos, n) in self.store.notes.iter().enumerate() {
                             if anim::reveal(ui, self.entered, pos + 1, |ui| note_card(ui, n, &me)).clicked() {
                                 open = Some(n.id);
                             }
@@ -54,22 +55,13 @@ impl CallMeApp {
 
         let area = area.expand2(vec2(14.0, 0.0));
         if !self.in_transition() && theme::fab(ui, "fab_notes", area, self.entered) {
-            let id = self.store.new_id();
-            self.store.notes.push(Note {
-                id,
-                owner: self.store.me().to_string(),
-                title: String::new(),
-                body: String::new(),
-                editors: Vec::new(),
-                ts: data::now(),
-            });
-            self.notes.editor_input.clear();
-            open = Some(id);
-            self.mark_dirty();
+            self.command(Command::NewNote);
         }
-        if let Some(id) = open {
-            self.notes.open = Some(id);
+        if let Some(n) = open.and_then(|id| self.store.notes.iter().find(|n| n.id == id).cloned()) {
+            self.notes.open = Some(n.id);
             self.notes.editor_input.clear();
+            self.notes.status = None;
+            self.load_note(&n);
         }
     }
 
@@ -79,10 +71,13 @@ impl CallMeApp {
             return;
         };
         let me = self.store.me().to_string();
-        let original = self.store.notes[idx].clone();
-        let mut note = original.clone();
+        let mut note = self.store.notes[idx].clone();
         let can_edit = note.can_edit(&me);
         let is_owner = data::same_name(&note.owner, &me);
+        if can_edit {
+            note.title = self.notes.title.clone();
+            note.body = self.notes.body.clone();
+        }
 
         let mut back = false;
         let mut delete = false;
@@ -114,12 +109,19 @@ impl CallMeApp {
             });
 
         let mut add_editor = false;
+        let mut save = false;
         let mut remove_editor: Option<usize> = None;
         egui::CentralPanel::default()
             .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(18, 12)))
             .show(ui, |ui| {
                 ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    if let Some(e) = &self.notes.status {
+                        ui.label(RichText::new(e).color(theme::DANGER));
+                    }
                     if can_edit {
+                        if theme::pill_button(ui, "Salvar", 110.0, 40.0, self.notes.dirty).clicked() {
+                            save = true;
+                        }
                         ui.add(
                             egui::TextEdit::singleline(&mut note.title)
                                 .hint_text(RichText::new("Título").color(theme::MUTED))
@@ -176,7 +178,7 @@ impl CallMeApp {
                                 ui,
                                 "editor_name",
                                 &mut self.notes.editor_input,
-                                "Nome",
+                                "@usuário",
                                 w - 100.0 - ui.spacing().item_spacing.x,
                                 46.0,
                                 30,
@@ -192,31 +194,30 @@ impl CallMeApp {
                 });
             });
 
-        if can_edit && note != original {
-            note.ts = data::now();
+        if can_edit && (note.title != self.notes.title || note.body != self.notes.body) {
+            self.notes.title = note.title;
+            self.notes.body = note.body;
+            self.notes.dirty = true;
+        }
+        if save {
+            self.save_note();
         }
         if add_editor {
-            let n = self.notes.editor_input.trim().to_string();
-            if !n.is_empty()
-                && !data::same_name(&n, &note.owner)
-                && !note.editors.iter().any(|e| data::same_name(e, &n))
-            {
-                note.editors.push(n);
+            let username = self.notes.editor_input.trim().trim_start_matches('@').to_lowercase();
+            if !username.is_empty() {
+                self.command(Command::AddEditor { id, username });
             }
             self.notes.editor_input.clear();
         }
-        if let Some(i) = remove_editor {
-            note.editors.remove(i);
-        }
-        // Quem não pode editar nunca altera a nota (mesmo que a interface mude).
-        if can_edit && note != original {
-            self.store.notes[idx] = note;
-            self.mark_dirty();
+        if let Some(username) = remove_editor.and_then(|i| note.editors.get(i).cloned()) {
+            self.command(Command::RemoveEditor { id, username });
         }
 
         if delete {
             self.store.notes.remove(idx);
+            self.command(Command::DeleteNote(id));
             self.notes.open = None;
+            self.notes.dirty = false;
             self.mark_dirty();
         } else if back {
             self.close_note();

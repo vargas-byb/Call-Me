@@ -360,13 +360,6 @@ mod android {
         })
     }
 
-    pub fn share_text(text: &str) -> Result<(), String> {
-        with_activity(|env, activity| {
-            let t = env.new_string(text)?;
-            env.call_method(activity, "shareText", "(Ljava/lang/String;)V", &[JValue::Object(&t)])
-                .map(|_| ())
-        })
-    }
 
     /// Chamado pela `MainActivity` (Java) quando a mídia escolhida já foi copiada
     /// para a pasta do app.
@@ -399,17 +392,7 @@ pub fn open_media(path: &str, is_video: bool) -> Result<(), String> {
     android::open_media(path, is_video)
 }
 
-#[cfg(target_os = "android")]
-pub fn share_text(text: &str) -> Result<(), String> {
-    android::share_text(text)
-}
-
 // ---------------------------------------------------------------- Desktop --
-
-#[cfg(not(target_os = "android"))]
-pub fn share_text(_text: &str) -> Result<(), String> {
-    Err("Compartilhar só funciona no Android.".into())
-}
 
 #[cfg(not(target_os = "android"))]
 pub fn request_pick(_mode: PickMode, _square: bool) -> Result<(), String> {

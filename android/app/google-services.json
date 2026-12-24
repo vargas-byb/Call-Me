@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "899291437096",
+    "project_id": "comcallmeapp",
+    "storage_bucket": "comcallmeapp.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:899291437096:android:31cc9a9d0938806094bd1d",
+        "android_client_info": {
+          "package_name": "com.callme.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDVp_aaMLLLW_n7OWjXQ6wU6LcW0jPr5qY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

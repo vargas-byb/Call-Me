@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.media.MediaPlayer;
 import android.media.MediaRecorder;
+import android.os.Build;
 import android.graphics.Bitmap;
 import android.graphics.ImageDecoder;
 import android.net.Uri;
@@ -16,6 +17,7 @@ import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -23,6 +25,8 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.google.androidgamesdk.GameActivity;
+
+import com.google.firebase.messaging.FirebaseMessaging;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -40,6 +44,9 @@ public class MainActivity extends GameActivity {
     }
 
     private static final String TAG = "CallMe";
+
+    /** Com o app na tela não é preciso notificar. */
+    static volatile boolean visible = false;
 
     private boolean pendingSquare = false;
     private View content;
@@ -60,6 +67,7 @@ public class MainActivity extends GameActivity {
             view.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, ime.bottom));
             return WindowInsetsCompat.CONSUMED;
         });
+        setupNotifications();
     }
 
     /** Os toques chegam em coordenadas da janela; converte para a área de desenho. */
@@ -281,6 +289,32 @@ public class MainActivity extends GameActivity {
 
     public synchronized int playPos() {
         return player != null && player.isPlaying() ? player.getCurrentPosition() : -1;
+    }
+
+    private void setupNotifications() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
+        }
+        try {
+            FirebaseMessaging.getInstance().getToken().addOnSuccessListener(
+                    token -> PushService.saveToken(this, token));
+        } catch (IllegalStateException e) {
+            Log.w(TAG, "sem google-services.json: notificações desligadas");
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        visible = true;
+        NotificationManagerCompat.from(this).cancelAll();
+    }
+
+    @Override
+    protected void onPause() {
+        visible = false;
+        super.onPause();
     }
 
     @Override

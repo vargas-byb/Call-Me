@@ -38,7 +38,7 @@
 | 📐 **Tela adaptável** | Respeita barra de status, recorte da câmera, botões do sistema e teclado |
 
 > [!IMPORTANT]
-> Mensagens de texto vão para outras pessoas com **criptografia de ponta a ponta** (Olm, via `vodozemac`), pelo nome da pessoa. Publicações e anotações continuam só no aparelho. O histórico salvo no aparelho não é cifrado pelo app, e não há aviso de mensagem com o app fechado.
+> O app e o site usam a **mesma conta**: mensagens, mídias e anotações ficam no servidor (HTTPS, **sem criptografia de ponta a ponta**).
 
 ## 📥 Instalação
 
@@ -93,19 +93,26 @@ cargo run
 
 Escolher e abrir fotos ou vídeos só funciona no Android.
 
-### Servidor de mensagens
+### Site e servidor
 
-Fica em `server/` (Cloudflare Workers). Ele só guarda chaves públicas e mensagens cifradas.
+- `web/`: site e Call-Me Web (Worker `call-me-site`, só arquivos estáticos).
+- `web-server/`: API usada pela web e pelo app (Worker `call-me`, D1 e KV).
 
 ```bash
-cd server
-npx wrangler dev      # teste local
-npx wrangler deploy   # publicar
+cd web-server
+npx wrangler d1 execute call-me --remote --file migration.sql   # uma única vez
+npx wrangler deploy
 ```
 
-O APK usa o servidor `https://call-me-relay.eltin777dogeras.workers.dev`. Para usar outro, crie a variável `CALL_ME_SERVER` em **Settings → Secrets and variables → Actions → Variables** e gere o APK de novo.
+Teste: rode `npx wrangler dev --port 8788` (com `schema.sql` e `migration.sql` no banco local) e
+`CALL_ME_TEST_SERVER=http://127.0.0.1:8788 cargo test -- --include-ignored`.
 
-Testes: `CALL_ME_TEST_SERVER=http://127.0.0.1:8787 cargo test -- --include-ignored`
+### Notificações (Firebase)
+
+1. Crie um projeto no [Firebase](https://console.firebase.google.com) e adicione um app Android com o pacote `com.callme.app`.
+2. Coloque o `google-services.json` em `android/app/`.
+3. Em *Configurações do projeto → Contas de serviço*, gere uma chave e salve no servidor:
+   `npx wrangler secret put FCM_SERVICE_ACCOUNT` (cole o JSON). **Não envie essa chave para o GitHub.**
 
 ### Compilar o APK localmente
 
@@ -123,9 +130,9 @@ O APK é gerado em `android/app/build/outputs/apk/release/`.
 
 ## 🗺 Próximos passos
 
-- [x] Mensagens de texto cifradas entre aparelhos
-- [ ] Notificações e cifragem do histórico no aparelho
-- [ ] Ver publicações e anotações de outros usuários
+- [x] Mesma conta no app e na web
+- [x] Notificações de mensagem
+- [x] Publicações e anotações de todos
 - [ ] Ligações
 
 ---

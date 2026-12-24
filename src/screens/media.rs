@@ -9,6 +9,7 @@ use crate::{
     anim,
     app::{CallMeApp, PickFor},
     data::{self, MediaKind, MediaRef, Post},
+    net::Command,
     platform::{self, PickMode},
     theme::{self, Icon},
 };
@@ -16,6 +17,7 @@ use crate::{
 enum PostAction {
     Like(usize),
     Delete(usize),
+    Comments(u64),
     Open(String, bool),
 }
 
@@ -42,11 +44,17 @@ impl CallMeApp {
                 } else {
                     ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                         let me = self.store.me().to_string();
-                        let my_photo = self.store.profile.as_ref().and_then(|p| p.photo.clone());
-                        for (pos, (i, post)) in self.store.posts.iter().enumerate().rev().enumerate() {
+                        if let Some(msg) = &self.media.status {
+                            ui.label(RichText::new(msg).color(theme::DANGER));
+                        }
+                        // O servidor já manda as mais novas primeiro.
+                        for (pos, (i, post)) in self.store.posts.iter().enumerate().enumerate() {
                             let liked = self.media.liked_at.filter(|l| l.0 == post.id).map(|l| l.1);
                             let a = anim::reveal(ui, self.entered, pos + 1, |ui| {
-                                post_card(ui, i, post, &me, my_photo.as_deref(), liked)
+                                let photo = post.author_photo.as_deref().map(|id| self.media_path(id, "jpg"));
+                                let ext = if post.video { "mp4" } else { "jpg" };
+                                let file = post.media.as_deref().map(|id| self.media_path(id, ext));
+                                post_card(ui, i, post, &me, photo.as_deref(), file, liked)
                             });
                             if a.is_some() {
                                 action = a;
@@ -71,24 +79,79 @@ impl CallMeApp {
             Some(PostAction::Like(i)) => {
                 let p = &mut self.store.posts[i];
                 p.liked = !p.liked;
-                self.media.liked_at = p.liked.then(|| (p.id, anim::now(ui.ctx())));
-                ui.ctx().request_repaint();
                 p.likes = if p.liked { p.likes + 1 } else { p.likes.saturating_sub(1) };
+                let (id, liked) = (p.id, p.liked);
+                self.media.liked_at = liked.then(|| (id, anim::now(ui.ctx())));
+                ui.ctx().request_repaint();
+                self.command(Command::Like { id, liked });
                 self.mark_dirty();
             }
             Some(PostAction::Delete(i)) => {
                 let p = self.store.posts.remove(i);
-                if let Some(m) = p.media {
-                    data::remove_media_file(&m.path);
-                }
+                self.command(Command::DeletePost(p.id));
                 self.mark_dirty();
             }
-            Some(PostAction::Open(path, video)) => {
-                if let Err(e) = platform::open_media(&path, video) {
-                    self.media.status = Some(e);
+            Some(PostAction::Comments(id)) => {
+                self.media.comments_of = Some(id);
+                self.media.comments.clear();
+                self.media.comment.clear();
+                self.command(Command::Comments(id));
+            }
+            Some(PostAction::Open(media, video)) => {
+                let path = self.media_path(&media, if video { "mp4" } else { "jpg" });
+                if std::path::Path::new(&path).exists() {
+                    if let Err(e) = platform::open_media(&path, video) {
+                        self.media.status = Some(e);
+                    }
+                } else {
+                    self.media.status = Some("Baixando… toque de novo em instantes.".into());
+                    self.fetch(&media, if video { "mp4" } else { "jpg" });
                 }
             }
             None => {}
+        }
+        self.comments_dialog(ui);
+    }
+
+    fn comments_dialog(&mut self, ui: &mut Ui) {
+        let Some(post) = self.media.comments_of else { return };
+        let me = self.store.me().to_string();
+        let owner = self.store.posts.iter().any(|p| p.id == post && p.author == me);
+        let screen = ui.ctx().content_rect();
+        let width = (screen.width() - 48.0).min(360.0);
+        let (mut close, mut send, mut delete) = (false, false, None);
+        let modal = egui::Modal::new(egui::Id::NULL.with("comments")).show(ui.ctx(), |ui| {
+            ui.set_width(width);
+            ui.label(RichText::new("Comentários").size(20.0).strong());
+            ScrollArea::vertical().max_height(screen.height() * 0.4).show(ui, |ui| {
+                ui.set_width(width);
+                if self.media.comments.is_empty() {
+                    ui.label(theme::muted("Sem comentários ainda."));
+                }
+                for c in &self.media.comments {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(format!("{} · {}", c.author_name, data::time_ago(c.ts))).strong());
+                    ui.add(egui::Label::new(&c.text).wrap());
+                    if (owner || c.author == me) && ui.small_button("Apagar").clicked() {
+                        delete = Some(c.id);
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            theme::pill_input(ui, "comment", &mut self.media.comment, "Comentar", width, 48.0, 500);
+            let can = !self.media.comment.trim().is_empty();
+            send = theme::pill_button(ui, "Enviar", width, 44.0, can).clicked();
+            close = theme::pill_button_colored(ui, "Fechar", width, 44.0, true, theme::SURFACE_HI, theme::TEXT).clicked();
+        });
+        if send {
+            let text = std::mem::take(&mut self.media.comment).trim().to_string();
+            self.command(Command::AddComment { post, text });
+        }
+        if let Some(id) = delete {
+            self.command(Command::DeleteComment { post, id });
+        }
+        if close || modal.backdrop_response.clicked() {
+            self.media.comments_of = None;
         }
     }
 
@@ -109,7 +172,8 @@ impl CallMeApp {
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(6.0);
-                        if theme::pill_button(ui, "Publicar", 104.0, 40.0, can_publish).clicked() {
+                        let label = if self.media.publishing { "Enviando…" } else { "Publicar" };
+                        if theme::pill_button(ui, label, 104.0, 40.0, can_publish && !self.media.publishing).clicked() {
                             publish = true;
                         }
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -174,20 +238,13 @@ impl CallMeApp {
             self.close_compose();
         }
         if publish && can_publish {
-            let id = self.store.new_id();
-            let post = Post {
-                id,
-                author: self.store.me().to_string(),
+            self.media.publishing = true;
+            self.media.status = None;
+            self.command(Command::Publish {
                 title: self.media.title.trim().to_string(),
                 caption: self.media.caption.trim().to_string(),
-                media: self.media.attached.take(),
-                likes: 0,
-                liked: false,
-                ts: data::now(),
-            };
-            self.store.posts.push(post);
-            self.media.composing = false;
-            self.mark_dirty();
+                file: self.media.attached.as_ref().map(|m| m.path.clone()),
+            });
         }
     }
 }
@@ -239,21 +296,22 @@ fn post_card(
     index: usize,
     post: &Post,
     me: &str,
-    my_photo: Option<&str>,
+    photo: Option<&str>,
+    file: Option<String>,
     liked_at: Option<f64>,
 ) -> Option<PostAction> {
     let mut action = None;
     let mine = data::same_name(&post.author, me);
     Frame::new().inner_margin(Margin::symmetric(14, 12)).show(ui, |ui| {
         ui.horizontal_top(|ui| {
-            theme::avatar(ui, &post.author, if mine { my_photo } else { None }, 44.0);
+            theme::avatar(ui, &post.author_name, photo, 44.0);
             ui.vertical(|ui| {
                 let col_w = ui.available_width();
                 ui.set_width(col_w);
                 ui.horizontal(|ui| {
                     ui.scope(|ui| {
                         ui.set_max_width((col_w - 130.0).max(60.0));
-                        ui.add(egui::Label::new(RichText::new(&post.author).strong().size(17.0)).truncate());
+                        ui.add(egui::Label::new(RichText::new(&post.author_name).strong().size(17.0)).truncate());
                     });
                     ui.label(theme::muted(format!("· {}", data::time_ago(post.ts))).size(14.0));
                     if mine {
@@ -270,10 +328,13 @@ fn post_card(
                 if !post.caption.is_empty() {
                     ui.add(egui::Label::new(RichText::new(&post.caption).size(16.0)).wrap());
                 }
-                if let Some(m) = &post.media {
+                if let (Some(id), Some(path)) = (&post.media, file) {
                     ui.add_space(4.0);
-                    if media_view(ui, m, col_w, true) {
-                        action = Some(PostAction::Open(m.path.clone(), m.kind == MediaKind::Video));
+                    let kind = if post.video { MediaKind::Video } else { MediaKind::Image };
+                    if !post.video && !std::path::Path::new(&path).exists() {
+                        ui.label(theme::muted("Carregando imagem…"));
+                    } else if media_view(ui, &MediaRef { path, kind }, col_w, true) {
+                        action = Some(PostAction::Open(id.clone(), post.video));
                     }
                 }
                 ui.add_space(2.0);
@@ -308,6 +369,9 @@ fn post_card(
                 );
                 if resp.clicked() {
                     action = Some(PostAction::Like(index));
+                }
+                if ui.button(format!("Comentários ({})", post.comments)).clicked() {
+                    action = Some(PostAction::Comments(post.id));
                 }
             });
         });

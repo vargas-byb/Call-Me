@@ -8,7 +8,7 @@ use eframe::egui::{
 use crate::{
     anim,
     app::{CallMeApp, PickFor},
-    data,
+    net::Command,
     platform::{self, PickMode},
     theme::{self, Icon},
 };
@@ -39,7 +39,8 @@ impl CallMeApp {
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
-                                theme::avatar(ui, &profile.name, profile.photo.as_deref(), 72.0);
+                                let photo = profile.photo.as_deref().map(|id| self.media_path(id, "jpg"));
+                                theme::avatar(ui, &profile.name, photo.as_deref(), 72.0);
                                 ui.vertical(|ui| {
                                     ui.add(egui::Label::new(RichText::new(&profile.name).size(22.0).strong()).truncate());
                                     let bio = if profile.bio.trim().is_empty() {
@@ -47,6 +48,7 @@ impl CallMeApp {
                                     } else {
                                         profile.bio.clone()
                                     };
+                                    ui.label(theme::muted(format!("@{}", profile.username)));
                                     ui.add(egui::Label::new(theme::muted(bio)).wrap());
                                 });
                             });
@@ -98,8 +100,8 @@ impl CallMeApp {
                     if settings_row_color(
                         ui,
                         Icon::Logout,
-                        "Sair e apagar meus dados",
-                        "Remove tudo que está salvo neste aparelho",
+                        "Sair da conta",
+                        "Sua conta continua na web",
                         theme::DANGER,
                     )
                     .clicked()
@@ -116,7 +118,7 @@ impl CallMeApp {
             self.me.editing = true;
             self.me.name = p.name;
             self.me.bio = p.bio;
-            self.me.photo = p.photo;
+            self.me.photo = None;
             self.me.status = None;
         }
         if let Some(s) = new_scale {
@@ -135,10 +137,10 @@ impl CallMeApp {
         let width = (ui.ctx().content_rect().width() - 64.0).min(300.0);
         let modal = Modal::new(egui::Id::NULL.with("confirm_reset")).show(ui.ctx(), |ui| {
             ui.set_width(width);
-            ui.label(RichText::new("Apagar tudo?").size(22.0).strong());
+            ui.label(RichText::new("Sair da conta?").size(22.0).strong());
             ui.add_space(6.0);
             ui.add(egui::Label::new(theme::muted(
-                "Seu perfil, conversas, publicações e anotações salvos neste aparelho serão apagados.",
+                "O que está salvo neste aparelho será apagado. Sua conta, mensagens e publicações continuam no Call-Me.",
             )).wrap());
             ui.add_space(10.0);
             let bw = (width - ui.spacing().item_spacing.x) / 2.0;
@@ -146,7 +148,7 @@ impl CallMeApp {
                 if theme::pill_button_colored(ui, "Cancelar", bw, 46.0, true, theme::SURFACE_HI, theme::TEXT).clicked() {
                     no = true;
                 }
-                if theme::pill_button_colored(ui, "Apagar", bw, 46.0, true, egui::Color32::WHITE, egui::Color32::BLACK).clicked() {
+                if theme::pill_button_colored(ui, "Sair", bw, 46.0, true, egui::Color32::WHITE, egui::Color32::BLACK).clicked() {
                     yes = true;
                 }
             });
@@ -194,7 +196,8 @@ impl CallMeApp {
                 ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     let w = ui.available_width();
                     ui.vertical_centered(|ui| {
-                        let r = theme::avatar(ui, &self.me.name, self.me.photo.as_deref(), 120.0);
+                        let current = self.store.profile.as_ref().and_then(|p| p.photo.clone()).map(|id| self.media_path(&id, "jpg"));
+                        let r = theme::avatar(ui, &self.me.name, self.me.photo.as_deref().or(current.as_deref()), 120.0);
                         ui.add_space(8.0);
                         if r.clicked()
                             || theme::pill_button_colored(ui, "Alterar foto", 160.0, 42.0, true, theme::SURFACE_HI, theme::TEXT).clicked()
@@ -224,45 +227,14 @@ impl CallMeApp {
             }
         }
         if save && name_ok {
-            let old = self.store.profile.clone().unwrap_or_default();
-            let new_name = self.me.name.trim().to_string();
-            if old.photo != self.me.photo {
-                if let Some(p) = &old.photo {
-                    data::remove_media_file(p);
-                }
-            }
-            if old.name != new_name {
-                self.rename_everywhere(&old.name, &new_name);
-            }
-            self.store.profile = Some(data::Profile {
-                name: new_name,
+            self.me.status = Some("Salvando…".into());
+            self.command(Command::SaveProfile {
+                name: self.me.name.trim().to_string(),
                 bio: self.me.bio.trim().to_string(),
                 photo: self.me.photo.clone(),
             });
-            self.me.editing = false;
-            self.mark_dirty();
-            self.save_now();
         } else if back {
             self.close_profile_editor();
-        }
-    }
-
-    /// Mantém publicações e anotações ligadas à pessoa quando ela troca de nome.
-    fn rename_everywhere(&mut self, old: &str, new: &str) {
-        for p in &mut self.store.posts {
-            if data::same_name(&p.author, old) {
-                p.author = new.to_string();
-            }
-        }
-        for n in &mut self.store.notes {
-            if data::same_name(&n.owner, old) {
-                n.owner = new.to_string();
-            }
-            for e in &mut n.editors {
-                if data::same_name(e, old) {
-                    *e = new.to_string();
-                }
-            }
         }
     }
 }

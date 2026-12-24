@@ -8,9 +8,9 @@ use eframe::egui::{
 use crate::{
     anim,
     app::CallMeApp,
-    data::{self, Chat, Message},
-    platform,
+    data::{self, Chat, Message, Profile},
     net,
+    platform,
     theme::{self, Icon},
 };
 
@@ -24,7 +24,8 @@ impl CallMeApp {
             self.chat.open = None;
         }
 
-        let title = format!("Olá, {}", self.store.me());
+        let name = self.store.profile.as_ref().map(|p| p.name.clone()).unwrap_or_default();
+        let title = format!("Olá, {name}");
         self.header(ui, &title);
         if let Some(status) = &self.net_status {
             Panel::top("net_status")
@@ -58,7 +59,8 @@ impl CallMeApp {
                         });
                         for (pos, i) in order.into_iter().enumerate() {
                             let chat = &self.store.chats[i];
-                            if anim::reveal(ui, self.entered, pos + 1, |ui| chat_row(ui, chat)).clicked() {
+                            let photo = chat.photo.as_deref().map(|p| self.media_path(p, "jpg"));
+                            if anim::reveal(ui, self.entered, pos + 1, |ui| chat_row(ui, chat, photo.as_deref())).clicked() {
                                 open = Some(chat.id);
                             }
                         }
@@ -94,9 +96,9 @@ impl CallMeApp {
             ui.set_width(width);
             ui.label(RichText::new("Nova conversa").size(22.0).strong());
             ui.add_space(6.0);
-            ui.label(theme::muted("Digite o nome que a pessoa usa no Call-Me."));
+            ui.label(theme::muted("Digite o @usuário da pessoa (o mesmo da web)."));
             ui.add_space(8.0);
-            let r = theme::pill_input(ui, "new_chat_name", &mut self.chat.new_name, "Nome da pessoa", width, 50.0, 30);
+            let r = theme::pill_input(ui, "new_chat_name", &mut self.chat.new_name, "@usuário", width, 50.0, 30);
             if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 create = true;
             } else if anim::progress(ui.ctx(), self.chat.dialog_since, 0.3) < 1.0 {
@@ -131,38 +133,20 @@ impl CallMeApp {
             self.chat.new_dialog = false;
         }
         let name = self.chat.new_name.trim().to_string();
-        if create && !name.is_empty() {
-            match &self.net {
-                Some(net) => {
-                    self.chat.searching = true;
-                    self.chat.find_error = None;
-                    net.send(net::Command::Find(name));
-                }
-                // Sem servidor (desenvolvimento): conversa só neste aparelho.
-                None => self.open_contact(None),
-            }
+        if create && !name.is_empty() && !self.chat.searching {
+            self.chat.searching = true;
+            self.chat.find_error = None;
+            self.command(net::Command::Find(name));
         }
     }
 
-    /// Abre a conversa com o contato digitado, criando-a se preciso.
-    pub fn open_contact(&mut self, peer: Option<String>) {
-        let name = self.chat.new_name.trim().to_string();
-        let found = self.store.chats.iter().position(|c| match &c.peer {
-            Some(p) => peer.as_ref() == Some(p),
-            None => data::same_name(&c.name, &name),
-        });
-        let id = match found {
-            Some(i) => {
-                let chat = &mut self.store.chats[i];
-                chat.peer = peer;
-                chat.id
-            }
-            None => {
-                let id = self.store.new_id();
-                self.store.chats.push(Chat { id, name, messages: Vec::new(), peer });
-                id
-            }
-        };
+    /// Abre a conversa com a pessoa encontrada, criando-a se preciso.
+    pub fn open_contact(&mut self, user: Profile) {
+        let i = self.chat_with(&user.username, Some(&user));
+        let id = self.store.chats[i].id;
+        if let Some(p) = &user.photo {
+            self.fetch(p, "jpg");
+        }
         self.chat.new_dialog = false;
         self.leave_chat();
         self.chat.open = Some(id);
@@ -175,12 +159,8 @@ impl CallMeApp {
             return;
         };
         let name = self.store.chats[idx].name.clone();
-        let peer = self.store.chats[idx].peer.clone();
-        let subtitle = match &peer {
-            Some(_) => "cifrada".to_string(),
-            None => "só neste aparelho".to_string(),
-        };
-
+        let subtitle = format!("@{}", self.store.chats[idx].peer);
+        let photo = self.store.chats[idx].photo.as_deref().map(|p| self.media_path(p, "jpg"));
         let mut back = false;
         Panel::top("chat_header")
             .show_separator_line(false)
@@ -190,7 +170,7 @@ impl CallMeApp {
                     if theme::icon_button(ui, Icon::Back, 44.0, None, theme::TEXT).clicked() {
                         back = true;
                     }
-                    theme::avatar(ui, &name, None, 40.0);
+                    theme::avatar(ui, &name, photo.as_deref(), 40.0);
                     ui.vertical(|ui| {
                         ui.add(egui::Label::new(RichText::new(&name).size(19.0).strong()).truncate());
                         ui.label(RichText::new(&subtitle).size(12.0).color(theme::MUTED));
@@ -217,11 +197,7 @@ impl CallMeApp {
                     ui.vertical_centered(|ui| {
                         ui.label(theme::muted("Escreva a primeira mensagem."));
                         ui.label(
-                            RichText::new(if peer.is_some() {
-                                "Criptografia de ponta a ponta. Somem após 7 dias."
-                            } else {
-                                "Conversa antiga: fica só neste aparelho."
-                            })
+                            RichText::new("Somem deste aparelho após 7 dias.")
                                 .size(13.0)
                                 .color(theme::MUTED),
                         );
@@ -243,14 +219,14 @@ impl CallMeApp {
                                 .audio
                                 .as_ref()
                                 .filter(|a| self.chat.playing.as_ref() == Some(&a.path))
-                                .map(|a| platform::play_pos() as f32 / (a.secs.max(1) * 1000) as f32);
+                                .map(|a| platform::play_pos() as f32 / (if a.secs == 0 { 60 } else { a.secs } * 1000) as f32);
                             let tap = if order > 0 && pop.is_none() {
                                 anim::reveal(ui, self.entered, order, |ui| bubble(ui, m, None, playing))
                             } else {
                                 bubble(ui, m, pop, playing)
                             };
                             match tap {
-                                Some(Tap::Menu) if m.from_me => menu = Some(i),
+                                Some(Tap::Menu) if m.from_me => menu = Some(m.id.clone()),
                                 Some(Tap::Play) => play = m.audio.as_ref().map(|a| a.path.clone()),
                                 _ => {}
                             }
@@ -280,7 +256,7 @@ impl CallMeApp {
     }
 }
 
-fn chat_row(ui: &mut Ui, chat: &Chat) -> egui::Response {
+fn chat_row(ui: &mut Ui, chat: &Chat, photo: Option<&str>) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 74.0), Sense::click());
     let glow = ui
         .ctx()
@@ -290,7 +266,7 @@ fn chat_row(ui: &mut Ui, chat: &Chat) -> egui::Response {
             .rect_filled(rect, CornerRadius::ZERO, theme::SURFACE_HI.gamma_multiply(glow));
     }
     let av = egui::Rect::from_center_size(rect.left_center() + vec2(16.0 + 26.0, 0.0), vec2(52.0, 52.0));
-    theme::paint_avatar(ui, av, &chat.name, None);
+    theme::paint_avatar(ui, av, &chat.name, photo);
 
     let x = av.right() + 14.0;
     let right = rect.right() - 16.0;
@@ -362,10 +338,13 @@ fn bubble(ui: &mut Ui, m: &Message, pop: Option<f64>, playing: Option<f32>) -> O
     if m.pending {
         stamp = "enviando…".to_string();
     }
+    if m.failed {
+        stamp = "não enviada".to_string();
+    }
     if m.edited {
         stamp = format!("editada · {stamp}");
     }
-    if let Some(a) = &m.audio {
+    if let Some(a) = m.audio.as_ref().filter(|a| a.secs > 0) {
         stamp = format!("{} · {stamp}", clock(a.secs));
     }
     let time = ui
