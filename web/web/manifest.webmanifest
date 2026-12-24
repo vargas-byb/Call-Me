@@ -1,0 +1,17 @@
+{
+  "name": "Call-Me Web",
+  "short_name": "Call-Me",
+  "lang": "pt-BR",
+  "start_url": "/web/",
+  "scope": "/web/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    {
+      "src": "/img/icon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

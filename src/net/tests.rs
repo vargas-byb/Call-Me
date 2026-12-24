@@ -1,111 +1,91 @@
-use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex},
-};
+//! Teste de ponta a ponta contra o servidor local (`wrangler dev` em web-server/).
 
-use vodozemac::olm::Account;
+use super::*;
 
-use super::{client::Client, wire::*};
-
-#[test]
-fn servidor_nao_consegue_trocar_as_chaves() {
-    let alice = Account::new();
-    let intruder = Account::new();
-    let sign = |a: &Account, key: String| {
-        let sig = a.sign(format!("{IDENTITY_CONTEXT}\n{key}")).to_base64();
-        SignedKey { key, sig }
-    };
-    let code = code_of(&alice.ed25519_key());
-    let real = Bundle {
-        signing_key: alice.ed25519_key().to_base64(),
-        identity: sign(&alice, alice.curve25519_key().to_base64()),
-        one_time: None,
-    };
-    assert!(real.identity_for(&code).is_ok());
-    // Trocando tudo pelas chaves do intruso, o código não bate.
-    let fake = Bundle {
-        signing_key: intruder.ed25519_key().to_base64(),
-        identity: sign(&intruder, intruder.curve25519_key().to_base64()),
-        one_time: None,
-    };
-    assert!(fake.identity_for(&code).is_err());
-    // Trocando só a chave de cifragem, a assinatura não bate.
-    let mixed = Bundle { identity: sign(&intruder, intruder.curve25519_key().to_base64()), ..real };
-    assert!(mixed.identity_for(&code).is_err());
-}
-
-fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("callme-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    dir.join("secure.json")
-}
-
-fn open(server: &str, file: &PathBuf) -> Client {
-    Client::open(server, file.clone(), Arc::new(Mutex::new(true))).unwrap()
-}
-
-/// Precisa do servidor rodando: `cd server && npx wrangler dev`, depois
-/// `CALL_ME_TEST_SERVER=http://127.0.0.1:8787 cargo test -- --ignored`.
-#[test]
-#[ignore]
-fn conversa_de_ponta_a_ponta() {
-    let server = std::env::var("CALL_ME_TEST_SERVER").expect("CALL_ME_TEST_SERVER");
-    let (fa, fb) = (temp("a"), temp("b"));
-    let mut a = open(&server, &fa);
-    let mut b = open(&server, &fb);
-    a.sync().unwrap();
-    b.sync().unwrap();
-
-    // Várias mensagens antes de qualquer resposta.
-    let nome = format!("Bia {}", b.code());
-    assert!(b.claim(&nome).unwrap());
-    assert_eq!(a.find(&nome.to_uppercase()).unwrap(), Some(b.code()));
-    assert!(!a.claim(&nome).unwrap());
-    a.queue("1", &b.code(), "Ana", "segredo número um", 100).unwrap();
-    a.queue("2", &b.code(), "Ana", "segredo número dois", 101).unwrap();
-    a.sync().unwrap();
-    assert_eq!(a.pending_delivered(), ["1", "2"]);
-    // O que ficou em disco na fila não é o que viaja: confira que nada sobrou.
-    a.confirm(&[], &["1".into(), "2".into()]).unwrap();
-
-    b.sync().unwrap();
-    let got = b.pending_inbox();
-    assert_eq!(got.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["segredo número um", "segredo número dois"]);
-    assert!(got.iter().all(|m| m.from == a.code() && m.name == "Ana"));
-    b.confirm(&["1".into(), "2".into()], &[]).unwrap();
-
-    // Resposta, depois de reabrir os dois apps.
-    drop((a, b));
-    let mut a = open(&server, &fa);
-    let mut b = open(&server, &fb);
-    b.queue("3", &a.code(), "Bia", "resposta", 102).unwrap();
-    b.sync().unwrap();
-    a.sync().unwrap();
-    assert_eq!(a.pending_inbox()[0].text, "resposta");
-    a.confirm(&["3".into()], &[]).unwrap();
-
-    // Os dois começam ao mesmo tempo com uma terceira pessoa.
-    let fc = temp("c");
-    let mut c = open(&server, &fc);
-    c.sync().unwrap();
-    a.queue("4", &c.code(), "Ana", "oi c", 103).unwrap();
-    c.queue("5", &a.code(), "Caio", "oi a", 103).unwrap();
-    // Envia sem receber antes, forçando duas sessões.
-    a.sync().unwrap();
-    c.sync().unwrap();
-    a.sync().unwrap();
-    a.queue("6", &c.code(), "Ana", "ainda funciona", 104).unwrap();
-    a.sync().unwrap();
-    c.sync().unwrap();
-    assert!(a.pending_inbox().iter().any(|m| m.text == "oi a"));
-    assert!(c.pending_inbox().iter().any(|m| m.text == "ainda funciona"));
-
-    // Código que não existe.
-    let ghost = code_of(&Account::new().ed25519_key());
-    a.queue("7", &ghost, "Ana", "?", 105).unwrap();
-    assert!(a.sync().unwrap_err().contains("não encontrado"));
-
-    for client in [a, b, c] {
-        client.delete_account();
+fn wait<T>(net: &Net, mut pick: impl FnMut(Event) -> Option<T>) -> T {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let e = net.events.recv_timeout(end.saturating_duration_since(Instant::now())).expect("sem resposta");
+        if let Some(v) = pick(e) {
+            return v;
+        }
     }
+}
+
+fn account(server: &str, name: &str, dir: &Path) -> Net {
+    let net = Net::start_at(server.to_string(), dir, Session::default(), || {}).unwrap();
+    let (username, password) = (name.to_string(), "senha-de-teste".to_string());
+    net.send(Command::Auth { register: true, username, password, name: name.into(), invite: String::new() });
+    wait(&net, |e| match e {
+        Event::LoggedIn { .. } => Some(()),
+        Event::AuthError(e) => panic!("{e}"),
+        _ => None,
+    });
+    net
+}
+
+#[test]
+#[ignore = "precisa de CALL_ME_TEST_SERVER"]
+fn conta_mensagens_midias_e_anotacoes() {
+    let server = std::env::var("CALL_ME_TEST_SERVER").unwrap();
+    let dir = std::env::temp_dir().join(format!("callme-{}", crate::data::now_nanos()));
+    fs::create_dir_all(&dir).unwrap();
+    let n = crate::data::now_nanos() % 1_000_000;
+    let (ana, bia) = (format!("ana{n}"), format!("bia{n}"));
+    let a = account(&server, &ana, &dir);
+    let b = account(&server, &bia, &dir);
+    let got = |net: &Net, text: &str| {
+        wait(net, |e| match e {
+            Event::Sync(s) => s.messages.iter().find(|m| m.text == text).map(|m| m.id),
+            _ => None,
+        })
+    };
+
+    a.send(Command::Send { local: "1".into(), to: bia.clone(), text: "oi".into() });
+    let id = got(&b, "oi");
+    a.send(Command::Edit { id, text: "olá".into() });
+    wait(&b, |e| match e {
+        Event::Sync(s) => s.changes.iter().any(|c| c.id == id && c.text == "olá" && c.edited == 1).then_some(()),
+        _ => None,
+    });
+    a.send(Command::Delete(id));
+    wait(&b, |e| match e {
+        Event::Sync(s) => s.changes.iter().any(|c| c.id == id && c.deleted == 1).then_some(()),
+        _ => None,
+    });
+
+    let gif = dir.join("x.gif");
+    fs::write(&gif, b"GIF89a-teste").unwrap();
+    let file = Some(gif.to_string_lossy().into_owned());
+    a.send(Command::Publish { title: format!("t{n}"), caption: String::new(), file });
+    wait(&a, |e| match e {
+        Event::Published(r) => Some(r.unwrap()),
+        _ => None,
+    });
+    b.send(Command::Feed);
+    let post = wait(&b, |e| match e {
+        Event::Feed(p) => p.into_iter().find(|p| p.title == format!("t{n}")),
+        _ => None,
+    });
+    let path = dir.join("baixado");
+    b.send(Command::Fetch { media: post.media.clone().unwrap(), path: path.clone() });
+    wait(&b, |e| matches!(e, Event::Fetched(_)).then_some(()));
+    assert_eq!(fs::read(path).unwrap(), b"GIF89a-teste");
+    b.send(Command::Like { id: post.id, liked: true });
+    b.send(Command::AddComment { post: post.id, text: "boa".into() });
+    wait(&b, |e| match e {
+        Event::Comments(_, c) => c.iter().any(|c| c.text == "boa").then_some(()),
+        _ => None,
+    });
+
+    a.send(Command::NewNote);
+    let note = wait(&a, |e| match e {
+        Event::NoteCreated(n) => Some(n),
+        _ => None,
+    });
+    a.send(Command::SaveNote { id: note.id, title: "lista".into(), body: "pão".into(), version: note.version });
+    wait(&a, |e| matches!(e, Event::NoteSaved(_)).then_some(()));
+    b.send(Command::SaveNote { id: note.id, title: "x".into(), body: "x".into(), version: note.version });
+    wait(&b, |e| matches!(e, Event::NoteError(_)).then_some(()));
+    let _ = fs::remove_dir_all(dir);
 }

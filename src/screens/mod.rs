@@ -2,6 +2,6 @@ mod calls;
 mod chats;
 mod composer;
 mod media;
-mod name;
+mod login;
 mod notes;
 mod profile;

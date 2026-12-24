@@ -1,6 +1,7 @@
 //! Estado global do app, navegação e barra inferior.
 
 use std::{
+    collections::{HashMap, HashSet},
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -11,8 +12,8 @@ use eframe::egui::{
 
 use crate::{
     anim,
-    data::{self, Chat, MediaKind, MediaRef, Message, Store},
-    net::{self, Net},
+    data::{self, Chat, MediaKind, MediaRef, Note, Profile, Store},
+    net::{self, Command, Net},
     platform::{self, Picked},
     theme::{self, Icon},
 };
@@ -49,8 +50,8 @@ pub struct ChatUi {
     /// Caminho do áudio que está tocando.
     pub playing: Option<String>,
     /// Posição da mensagem com o menu aberto / em edição.
-    pub menu: Option<usize>,
-    pub editing: Option<usize>,
+    pub menu: Option<String>,
+    pub editing: Option<String>,
     pub emoji_open: bool,
     pub emoji_tab: usize,
     /// 0 = emojis, 1 = GIF, 2 = figurinhas.
@@ -75,12 +76,34 @@ pub struct MediaUi {
     pub status: Option<String>,
     /// Publicação e instante da última curtida.
     pub liked_at: Option<(u64, f64)>,
+    pub publishing: bool,
+    /// Publicação com os comentários abertos.
+    pub comments_of: Option<u64>,
+    pub comments: Vec<data::Comment>,
+    pub comment: String,
 }
 
 #[derive(Default)]
 pub struct NotesUi {
     pub open: Option<u64>,
     pub editor_input: String,
+    /// Texto em edição; `version` é a do servidor em que ele se baseia.
+    pub title: String,
+    pub body: String,
+    pub version: u64,
+    pub dirty: bool,
+    pub status: Option<String>,
+}
+
+#[derive(Default)]
+pub struct LoginUi {
+    pub username: String,
+    pub password: String,
+    pub name: String,
+    pub invite: String,
+    pub creating: bool,
+    pub busy: bool,
+    pub error: Option<String>,
 }
 
 #[derive(Default)]
@@ -113,9 +136,7 @@ pub struct CallMeApp {
     pub dirty: bool,
     last_change: Instant,
     last_expire: Instant,
-    pub name_input: String,
-    pub name_error: bool,
-    pub name_focused: bool,
+    pub login: LoginUi,
     pub tab: Tab,
     pub chat: ChatUi,
     pub media: MediaUi,
@@ -133,8 +154,9 @@ pub struct CallMeApp {
     welcome: Option<f64>,
     back_requested: bool,
     pub net: Option<Net>,
-    pub my_code: Option<String>,
-    sent_name: String,
+    /// Mídias já pedidas ao servidor nesta execução.
+    requested: HashSet<String>,
+    last_refresh: (Option<Tab>, Instant),
     pub net_status: Option<String>,
     window_focused: bool,
 }
@@ -150,9 +172,7 @@ impl CallMeApp {
             data_dir,
             dirty: false,
             last_change: Instant::now(),
-            name_input: String::new(),
-            name_error: false,
-            name_focused: false,
+            login: LoginUi::default(),
             tab: Tab::Chats,
             chat: ChatUi {
                 // Abre em "Smileys e pessoas", não nos recentes.
@@ -174,8 +194,8 @@ impl CallMeApp {
             back_requested: false,
             last_expire: Instant::now(),
             net: None,
-            my_code: None,
-            sent_name: String::new(),
+            requested: HashSet::new(),
+            last_refresh: (None, Instant::now()),
             net_status: None,
             window_focused: true,
         };
@@ -185,110 +205,310 @@ impl CallMeApp {
         app
     }
 
-    /// Liga a rede depois que a pessoa escolhe o nome e trata o que chegou.
+    fn start_net(&mut self, ctx: &egui::Context) {
+        let session = net::Session { token: self.store.token.clone(), last: self.store.last, rev: self.store.rev };
+        let ctx = ctx.clone();
+        self.net = Net::start(&self.data_dir, session, move || ctx.request_repaint());
+        self.window_focused = true;
+        self.requested.clear();
+        self.last_refresh.0 = None;
+        self.fetch_missing();
+        // Reenvia o que não saiu antes de o app fechar.
+        for c in &self.store.chats {
+            for m in c.messages.iter().filter(|m| m.pending) {
+                match &m.audio {
+                    Some(a) => self.command(Command::SendAudio { local: m.id.clone(), to: c.peer.clone(), path: a.path.clone() }),
+                    None => self.command(Command::Send { local: m.id.clone(), to: c.peer.clone(), text: m.text.clone() }),
+                }
+            }
+        }
+    }
+
+    pub fn command(&self, command: Command) {
+        if let Some(net) = &self.net {
+            net.send(command);
+        }
+    }
+
     fn poll_net(&mut self, ctx: &egui::Context) {
         if self.net.is_none() {
-            if self.store.profile.is_none() {
-                return;
-            }
-            self.net = Net::start(&self.data_dir, ctx.clone());
-            self.window_focused = true;
-        }
-        let Some(net) = &self.net else { return };
-        if self.sent_name != self.store.me() {
-            self.sent_name = self.store.me().to_string();
-            net.send(net::Command::Name(self.sent_name.clone()));
+            self.start_net(ctx);
         }
         let focused = ctx.input(|i| i.focused);
         if focused != self.window_focused {
             self.window_focused = focused;
-            net.send(net::Command::Active(focused));
+            self.command(Command::Active(focused));
         }
-        let events: Vec<net::Event> = net.events.try_iter().collect();
-        for event in events {
-            match event {
-                net::Event::Ready { code } => {
-                    self.my_code = Some(code);
-                    self.resend_pending();
-                }
-                net::Event::Status(s) => self.net_status = s,
-                net::Event::Found(result) => self.on_found(ctx, result),
-                net::Event::Received(list) => self.on_received(list),
-                net::Event::Delivered(ids) => {
-                    for m in self.store.chats.iter_mut().flat_map(|c| &mut c.messages) {
-                        if m.from_me && ids.contains(&m.id) {
-                            m.pending = false;
+        // Mídias e anotações mudam no servidor: atualiza ao abrir a aba e de tempos em tempos.
+        if self.store.profile.is_some() && focused {
+            let due = self.last_refresh.0 != Some(self.tab) || self.last_refresh.1.elapsed() >= Duration::from_secs(8);
+            if due {
+                self.last_refresh = (Some(self.tab), Instant::now());
+                match self.tab {
+                    Tab::Media => {
+                        self.command(Command::Feed);
+                        if let Some(id) = self.media.comments_of {
+                            self.command(Command::Comments(id));
                         }
                     }
+                    Tab::Notes => self.command(Command::Notes),
+                    _ => {}
+                }
+            }
+            if matches!(self.tab, Tab::Media | Tab::Notes) {
+                ctx.request_repaint_after(Duration::from_secs(8));
+            }
+        }
+        let events: Vec<net::Event> = match &self.net {
+            Some(net) => net.events.try_iter().collect(),
+            None => Vec::new(),
+        };
+        for event in events {
+            self.on_event(ctx, event);
+        }
+    }
+
+    fn on_event(&mut self, ctx: &egui::Context, event: net::Event) {
+        use net::Event;
+        match event {
+            Event::LoggedIn { token, me } => {
+                let fresh = Store {
+                    token: Some(token),
+                    profile: Some(me),
+                    text_scale: self.store.text_scale,
+                    recent_emojis: std::mem::take(&mut self.store.recent_emojis),
+                    ..Store::default()
+                };
+                self.store = fresh;
+                self.login = LoginUi::default();
+                self.requested.clear();
+                self.last_refresh.0 = None;
+                self.fetch_missing();
+                self.save_now();
+            }
+            Event::AuthError(e) => {
+                self.login.busy = false;
+                self.login.error = Some(e);
+            }
+            Event::Expired => {
+                self.reset_all();
+                self.login.error = Some("Sua sessão acabou. Entre de novo.".into());
+            }
+            _ if self.store.profile.is_none() => {}
+            Event::Sync(sync) => self.on_sync(sync),
+            Event::Status(s) => self.net_status = s,
+            Event::Found(result) => self.on_found(result),
+            Event::Sent { local, result } => {
+                for m in self.store.chats.iter_mut().flat_map(|c| &mut c.messages) {
+                    if m.id == local {
+                        m.pending = false;
+                        match &result {
+                            Ok((sid, ts)) => (m.sid, m.ts) = (*sid, *ts),
+                            Err(e) => {
+                                m.failed = true;
+                                self.net_status = Some(e.clone());
+                            }
+                        }
+                    }
+                }
+                self.save_now();
+            }
+            Event::Feed(posts) => {
+                self.store.posts = posts;
+                self.fetch_missing();
+                self.mark_dirty();
+            }
+            Event::Published(result) => {
+                self.media.publishing = false;
+                match result {
+                    Ok(()) => self.close_compose(),
+                    Err(e) => self.media.status = Some(e),
+                }
+            }
+            Event::Comments(post, list) => {
+                if self.media.comments_of == Some(post) {
+                    if let Some(p) = self.store.posts.iter_mut().find(|p| p.id == post) {
+                        p.comments = list.len() as u32;
+                    }
+                    self.media.comments = list;
+                }
+            }
+            Event::Notes(notes) => {
+                self.store.notes = notes;
+                if let Some(n) = self.open_note_data() {
+                    // Com texto não salvo, a versão antiga é mantida para o servidor acusar o conflito.
+                    if !self.notes.dirty {
+                        self.load_note(&n);
+                    } else if self.notes.status.is_some() {
+                        self.notes.version = n.version;
+                    }
+                }
+                self.mark_dirty();
+            }
+            Event::NoteCreated(n) => {
+                self.store.notes.insert(0, n.clone());
+                self.notes.open = Some(n.id);
+                self.load_note(&n);
+            }
+            Event::NoteSaved(n) => {
+                if self.notes.open == Some(n.id) {
+                    self.notes.version = n.version;
+                    self.notes.dirty = n.title != self.notes.title.trim() || n.body != self.notes.body;
+                    self.notes.status = None;
+                }
+                if let Some(slot) = self.store.notes.iter_mut().find(|x| x.id == n.id) {
+                    *slot = n;
+                }
+                self.mark_dirty();
+            }
+            Event::NoteError(e) => self.notes.status = Some(e),
+            Event::ProfileSaved(result) => match result {
+                Ok(me) => {
+                    self.store.profile = Some(me);
+                    self.close_profile_editor();
+                    self.fetch_missing();
                     self.save_now();
-                    self.confirm(Vec::new(), ids);
+                }
+                Err(e) => self.me.status = Some(e),
+            },
+            Event::Fetched(_) => ctx.request_repaint(),
+            Event::Error(e) => {
+                if self.tab == Tab::Media {
+                    self.media.status = Some(e);
+                } else {
+                    self.net_status = Some(e);
                 }
             }
         }
     }
 
-    fn on_found(&mut self, ctx: &egui::Context, result: Result<Option<String>, String>) {
+    fn on_sync(&mut self, sync: net::Sync) {
+        let me = sync.me.username.clone();
+        self.store.profile = Some(sync.me);
+        let changed = !sync.messages.is_empty() || !sync.changes.is_empty() || !sync.users.is_empty();
+        let users: HashMap<String, Profile> = sync.users.into_iter().map(|u| (u.username.clone(), u)).collect();
+        for c in &mut self.store.chats {
+            if let Some(u) = users.get(&c.peer) {
+                c.name = u.name.clone();
+                c.photo = u.photo.clone();
+            }
+        }
+        for w in sync.messages {
+            self.store.last = self.store.last.max(w.id);
+            if w.deleted != 0 {
+                continue;
+            }
+            let from_me = w.from == me;
+            let peer = if from_me { &w.to } else { &w.from };
+            let i = self.chat_with(peer, users.get(peer));
+            if self.store.chats[i].messages.iter().any(|m| m.sid == w.id) {
+                continue;
+            }
+            let audio = data::audio_id(&w.text).map(|id| data::Audio {
+                path: self.media_path(id, "m4a"),
+                secs: 0,
+                levels: vec![30; 24],
+                media: id.to_string(),
+            });
+            self.store.chats[i].messages.push(data::Message {
+                sid: w.id,
+                id: format!("s{}", w.id),
+                from_me,
+                text: if audio.is_some() { String::new() } else { w.text },
+                ts: w.ts,
+                edited: w.edited != 0,
+                audio,
+                pending: false,
+                failed: false,
+            });
+        }
+        for change in sync.changes {
+            for c in &mut self.store.chats {
+                if change.deleted != 0 {
+                    c.messages.retain(|m| m.sid != change.id);
+                } else if let Some(m) = c.messages.iter_mut().find(|m| m.sid == change.id) {
+                    m.text = change.text.clone();
+                    m.edited = change.edited != 0;
+                }
+            }
+        }
+        self.store.rev = sync.rev;
+        if changed {
+            self.store.expire();
+            self.fetch_missing();
+            self.save_now();
+        }
+    }
+
+    /// Posição da conversa com a pessoa, criando-a se preciso.
+    pub fn chat_with(&mut self, peer: &str, user: Option<&Profile>) -> usize {
+        if let Some(i) = self.store.chats.iter().position(|c| c.peer == peer) {
+            return i;
+        }
+        let id = self.store.new_id();
+        let name = user.map(|u| u.name.clone()).unwrap_or_else(|| peer.to_string());
+        let photo = user.and_then(|u| u.photo.clone());
+        self.store.chats.push(Chat { id, name, messages: Vec::new(), peer: peer.to_string(), photo });
+        self.store.chats.len() - 1
+    }
+
+    /// Onde a mídia do servidor fica guardada no aparelho.
+    pub fn media_path(&self, id: &str, ext: &str) -> String {
+        let id = if net::valid_media_id(id) { id } else { "invalida" };
+        self.data_dir.join("media").join(format!("s_{id}.{ext}")).to_string_lossy().into_owned()
+    }
+
+    pub fn fetch(&mut self, id: &str, ext: &str) {
+        let path = PathBuf::from(self.media_path(id, ext));
+        if self.net.is_some() && !path.exists() && self.requested.insert(id.to_string()) {
+            self.command(Command::Fetch { media: id.to_string(), path });
+        }
+    }
+
+    /// Baixa fotos e áudios que faltam (vídeos só quando a pessoa toca).
+    fn fetch_missing(&mut self) {
+        let mut wanted: Vec<(String, &str)> = Vec::new();
+        let photos = self.store.chats.iter().filter_map(|c| c.photo.clone());
+        let mine = self.store.profile.iter().filter_map(|p| p.photo.clone());
+        let posts = self.store.posts.iter().flat_map(|p| [p.author_photo.clone(), p.media.clone().filter(|_| !p.video)]);
+        wanted.extend(photos.chain(mine).chain(posts.flatten()).map(|id| (id, "jpg")));
+        let audios = self.store.chats.iter().flat_map(|c| &c.messages).filter_map(|m| m.audio.as_ref());
+        wanted.extend(audios.filter(|a| !a.media.is_empty()).map(|a| (a.media.clone(), "m4a")));
+        for (id, ext) in wanted {
+            self.fetch(&id, ext);
+        }
+    }
+
+    fn on_found(&mut self, result: Result<Profile, String>) {
         if !self.chat.new_dialog || !std::mem::take(&mut self.chat.searching) {
             return;
         }
         match result {
-            Ok(Some(code)) if Some(&code) != self.my_code.as_ref() => self.open_contact(Some(code)),
-            Ok(Some(_)) => self.chat.find_error = Some("Esse é o seu nome.".into()),
-            Ok(None) => self.chat.find_error = Some("Ninguém com esse nome.".into()),
+            Ok(u) if u.username != self.store.me() => self.open_contact(u),
+            Ok(_) => self.chat.find_error = Some("Esse é o seu usuário.".into()),
             Err(e) => self.chat.find_error = Some(e),
         }
-        ctx.request_repaint();
     }
 
-    fn confirm(&self, incoming: Vec<String>, delivered: Vec<String>) {
-        if let Some(net) = &self.net {
-            net.send(net::Command::Confirm { incoming, delivered });
-        }
+    pub fn open_note_data(&self) -> Option<Note> {
+        self.notes.open.and_then(|id| self.store.notes.iter().find(|n| n.id == id).cloned())
     }
 
-    fn on_received(&mut self, list: Vec<net::Incoming>) {
-        let mut ids = Vec::new();
-        for m in list {
-            ids.push(m.id.clone());
-            let found = self.store.chats.iter().position(|c| c.peer.as_deref() == Some(m.from.as_str()));
-            let i = match found {
-                Some(i) => i,
-                None => {
-                    let id = self.store.new_id();
-                    let name = if m.name.trim().is_empty() { "Sem nome".into() } else { m.name };
-                    self.store.chats.push(Chat { id, name, messages: Vec::new(), peer: Some(m.from) });
-                    self.store.chats.len() - 1
-                }
-            };
-            let messages = &mut self.store.chats[i].messages;
-            if !messages.iter().any(|x| !x.from_me && x.id == m.id) {
-                messages.push(Message { from_me: false, text: m.text, ts: m.ts, edited: false, audio: None, id: m.id, pending: false });
-            }
-        }
-        // Grava antes de confirmar, para nada se perder se o app fechar.
-        self.save_now();
-        self.confirm(ids, Vec::new());
+    pub fn load_note(&mut self, n: &Note) {
+        self.notes.title = n.title.clone();
+        self.notes.body = n.body.clone();
+        self.notes.version = n.version;
+        self.notes.dirty = false;
     }
 
-    pub fn send_to_peer(&self, peer: &str, m: &Message) {
-        if let Some(net) = &self.net {
-            net.send(net::Command::Send {
-                id: m.id.clone(),
-                to: peer.to_string(),
-                name: self.store.me().to_string(),
-                text: m.text.clone(),
-                ts: m.ts,
+    pub fn save_note(&mut self) {
+        if let Some(id) = self.notes.open {
+            self.command(Command::SaveNote {
+                id,
+                title: self.notes.title.trim().to_string(),
+                body: self.notes.body.clone(),
+                version: self.notes.version,
             });
-        }
-    }
-
-    /// A fila ignora ids repetidos, então reenviar ao abrir o app é seguro.
-    fn resend_pending(&self) {
-        for c in &self.store.chats {
-            let Some(peer) = &c.peer else { continue };
-            for m in c.messages.iter().filter(|m| m.pending) {
-                self.send_to_peer(peer, m);
-            }
         }
     }
 
@@ -331,13 +551,10 @@ impl CallMeApp {
         }
     }
 
-    /// Apaga a foto escolhida na edição que ainda não foi salva no perfil.
+    /// Apaga a foto escolhida na edição (a oficial fica no servidor).
     fn discard_new_photo(&mut self) {
-        let saved = self.store.profile.as_ref().and_then(|p| p.photo.clone());
         if let Some(p) = self.me.photo.take() {
-            if saved.as_ref() != Some(&p) {
-                data::remove_media_file(&p);
-            }
+            data::remove_media_file(&p);
         }
     }
 
@@ -353,22 +570,12 @@ impl CallMeApp {
         self.media.composing = false;
     }
 
-    /// Fecha a anotação aberta; se ficou em branco, não é guardada.
+    /// Fecha a anotação aberta, salvando o que mudou.
     pub fn close_note(&mut self) {
-        if let Some(id) = self.notes.open.take() {
-            let me = self.store.me().to_string();
-            let before = self.store.notes.len();
-            self.store.notes.retain(|n| {
-                !(n.id == id
-                    && data::same_name(&n.owner, &me)
-                    && n.title.trim().is_empty()
-                    && n.body.trim().is_empty()
-                    && n.editors.is_empty())
-            });
-            if self.store.notes.len() != before {
-                self.mark_dirty();
-            }
+        if self.notes.dirty {
+            self.save_note();
         }
+        self.notes = NotesUi::default();
     }
 
     fn in_detail_view(&self) -> bool {
@@ -523,7 +730,7 @@ impl CallMeApp {
         let start = anim::mark(ui);
         ui.painter().rect_filled(area, 0.0, theme::BG);
         if self.store.profile.is_none() {
-            self.ui_name(ui);
+            self.ui_login(ui);
         } else {
             self.ui_home(ui);
         }
@@ -587,7 +794,7 @@ impl CallMeApp {
             return;
         }
         let out = ((t - (TOTAL - 0.5)) / 0.5).clamp(0.0, 1.0);
-        let name = self.store.me().to_string();
+        let name = self.store.profile.as_ref().map(|p| p.name.clone()).unwrap_or_default();
         let mut skip = false;
         egui::Area::new(egui::Id::NULL.with("welcome"))
             .order(egui::Order::Foreground)
@@ -637,6 +844,9 @@ impl CallMeApp {
             self.chat.new_dialog = false;
             return;
         }
+        if self.media.comments_of.take().is_some() {
+            return;
+        }
         if self.chat.menu.take().is_some() {
             return;
         }
@@ -673,27 +883,20 @@ impl CallMeApp {
         }
     }
 
-    /// Apaga tudo e volta para a tela do nome.
+    /// Sai da conta e apaga o que está no aparelho.
     pub fn reset_all(&mut self) {
         self.leave_chat();
-        if let Some(net) = self.net.take() {
-            net.wipe();
-        }
-        for f in ["secure.json", "secure.tmp"] {
-            let _ = std::fs::remove_file(self.data_dir.join(f));
-        }
-        self.my_code = None;
-        self.sent_name.clear();
+        self.command(Command::Logout);
+        self.net = None;
         self.net_status = None;
         let _ = std::fs::remove_dir_all(self.data_dir.join("media"));
-        self.store = Store::default();
-        self.chat = ChatUi::default();
+        let text_scale = self.store.text_scale;
+        self.store = Store { text_scale, ..Store::default() };
+        self.chat = ChatUi { emoji_tab: 1, ..ChatUi::default() };
         self.media = MediaUi::default();
         self.notes = NotesUi::default();
         self.me = MeUi::default();
-        self.name_input.clear();
-        self.name_error = false;
-        self.name_focused = false;
+        self.login = LoginUi::default();
         self.tab = Tab::Chats;
         self.save_now();
     }

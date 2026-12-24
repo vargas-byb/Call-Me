@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Call-Me | Conversas, mídias e anotações</title>
+<meta name="description" content="Call-Me: converse, publique fotos e vídeos e escreva anotações em um só app. Baixe para Android ou use no navegador.">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="/img/icon.png"><link rel="stylesheet" href="/home.css">
+<script src="/home.js" defer></script>
+</head>
+<body>
+<header><div class="wrap bar">
+  <a class="logo" href="/"><img src="/img/icon.png" alt="" width="34" height="34">Call-Me</a>
+  <nav class="links"><a href="#recursos">Recursos</a><a href="#privacidade">Privacidade</a><a href="#duvidas">Dúvidas</a><a href="/web/">Call-Me Web</a></nav>
+  <a class="btn small" href="#baixar">Baixar</a>
+  <details class="menu"><summary aria-label="Menu"><span></span><span></span></summary>
+    <nav><a href="#recursos">Recursos</a><a href="#privacidade">Privacidade</a><a href="#duvidas">Dúvidas</a><a href="/web/">Call-Me Web</a></nav></details>
+</div></header>
+<main>
+<section class="hero">
+  <canvas id="cena" aria-hidden="true"></canvas>
+  <div class="hero-text wrap">
+    <h1>Me chama no Call-Me.</h1>
+    <p class="lead">Conversas, fotos, vídeos e anotações em um só lugar, num visual todo em preto e branco. No celular e no navegador.</p>
+    <div class="cta"><a class="btn" href="#baixar">Baixar o app</a><a class="btn ghost" href="/web/">Abrir no navegador</a></div>
+  </div>
+</section>
+
+<section class="duo" aria-label="Telas do app"><div class="duo-in">
+  <img class="phone left" src="/img/conversas.png" alt="Lista de conversas" width="880" height="1720">
+  <img class="phone right" src="/img/chat.png" alt="Tela de conversa" width="880" height="1720">
+</div></section>
+
+<section class="story wrap" id="recursos">
+  <div class="stage" aria-hidden="true"><div class="screens">
+    <img class="on" src="/img/conversas.png" alt="" width="880" height="1720">
+    <img src="/img/midias.png" alt="" width="880" height="1720">
+    <img src="/img/anotacoes.png" alt="" width="880" height="1720">
+  </div></div>
+  <div class="steps">
+    <article class="step"><h2>Converse sem enrolação</h2><p class="lead">Procure alguém pelo @usuário e comece a conversar.</p><img class="phone inline" src="/img/conversas.png" alt="Lista de conversas" width="880" height="1720" loading="lazy"></article>
+    <article class="step"><h2>Poste o que está acontecendo</h2><p class="lead">No feed de mídias, cada publicação tem foto ou vídeo, título, legenda e curtidas.</p><img class="phone inline" src="/img/midias.png" alt="Feed de mídias" width="880" height="1720" loading="lazy"></article>
+    <article class="step"><h2>Anotações que todos leem, mas só quem você escolhe edita</h2><p class="lead">Crie um recado, uma lista ou um plano e adicione quem pode mexer nele.</p><img class="phone inline" src="/img/anotacoes.png" alt="Anotações" width="880" height="1720" loading="lazy"></article>
+  </div>
+</section>
+
+<section class="paper talk"><div class="wrap split">
+  <div><h2>É só chamar.</h2><p class="lead">No computador ou no celular, a conversa continua na mesma conta.</p><a class="btn" href="/web/">Abrir o Call-Me Web</a></div>
+  <div class="chat" aria-label="Exemplo de conversa">
+    <p>Viu o site novo?</p><p class="me">Vi! Ficou lindo demais</p><p>E dá pra usar no navegador também</p><p class="me">Sério? Vou testar no computador</p><p>Depois me conta o que achou</p>
+  </div>
+</div></section>
+
+<section class="privacy wrap" id="privacidade">
+  <h2 class="huge">Sua conta, sem rodeios.</h2>
+  <div class="split top">
+    <p class="lead">A conta usa apenas nome de usuário e senha. Não pedimos telefone nem e-mail.</p>
+    <div><h3>O que você precisa saber</h3><p class="lead">A conexão é protegida por HTTPS, mas as mensagens <strong>não têm criptografia de ponta a ponta</strong>: quem administra o servidor consegue lê-las. Publicações e anotações ficam visíveis para todos os usuários. Você pode apagar sua conta quando quiser.</p></div>
+  </div>
+</section>
+
+<section class="paper download" id="baixar"><div class="wrap">
+  <h2>Baixe o Call-Me</h2>
+  <div class="cards">
+    <div class="card"><h3>Android</h3><p>Android 9 ou superior, 64 bits. Se o celular pedir, permita instalar de fontes desconhecidas.</p><a class="btn" href="https://github.com/vargas-byb/Call-Me/releases/latest/download/Call-Me.apk">Baixar APK</a></div>
+    <div class="card"><h3>Navegador</h3><p>No computador ou no celular, sem instalar nada.</p><a class="btn" href="/web/">Abrir o Call-Me Web</a></div>
+    <div class="card"><h3>iPhone</h3><p>Ainda não há app para iOS. Por enquanto, use o Call-Me Web no Safari.</p><a class="btn" href="/web/">Usar no iPhone</a></div>
+  </div>
+</div></section>
+
+<section class="faq wrap" id="duvidas">
+  <h2>Dúvidas comuns</h2>
+  <details><summary>Preciso de telefone ou e-mail?</summary><p>Não. A conta usa apenas nome de usuário e senha.</p></details>
+  <details><summary>Funciona no iPhone?</summary><p>Ainda não há app para iOS. Use o Call-Me Web no Safari.</p></details>
+  <details><summary>As mensagens têm criptografia de ponta a ponta?</summary><p>Não. A conexão usa HTTPS, mas quem administra o servidor consegue ler as mensagens.</p></details>
+  <details><summary>Posso apagar minha conta?</summary><p>Sim, quando quiser.</p></details>
+</section>
+</main>
+<footer><div class="wrap">Call-Me · Feito pela <a href="https://byb.dev.br">byb</a></div></footer>
+</body>
+</html>

@@ -12,6 +12,7 @@ use crate::{
     anim,
     app::{CallMeApp, Recording},
     data::{self, Audio, Message},
+    net::Command,
     platform,
     theme::{self, Icon},
 };
@@ -89,9 +90,7 @@ impl CallMeApp {
             }
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             let typing = !self.chat.draft.trim().is_empty() || self.chat.editing.is_some();
-            // Áudio ainda não vai pela rede: em conversas com código, só texto.
-            let networked = self.store.chats[idx].peer.is_some();
-            let icon = if typing || networked { Icon::Send } else { Icon::Mic };
+            let icon = if typing { Icon::Send } else { Icon::Mic };
             let clicked =
                 theme::icon_button(ui, icon, 48.0, Some(theme::ACCENT), theme::ON_ACCENT).clicked();
             if typing && (clicked || enter) && !self.chat.draft.trim().is_empty() {
@@ -99,7 +98,7 @@ impl CallMeApp {
                 if !self.chat.emoji_open {
                     r.request_focus();
                 }
-            } else if !typing && !networked && clicked {
+            } else if !typing && clicked {
                 self.start_recording(ui.ctx());
             }
         });
@@ -107,26 +106,43 @@ impl CallMeApp {
 
     fn send_text(&mut self, ctx: &egui::Context, idx: usize) {
         let text = std::mem::take(&mut self.chat.draft).trim().to_string();
-        let messages = &mut self.store.chats[idx].messages;
-        if let Some(i) = self.chat.editing.take() {
-            if let Some(m) = messages.get_mut(i) {
-                m.edited |= m.text != text;
-                m.text = text;
+        if let Some(local) = self.chat.editing.take() {
+            let found = self.store.chats[idx].messages.iter_mut().find(|m| m.id == local);
+            if let Some(m) = found.filter(|m| m.text != text && m.sid != 0) {
+                m.edited = true;
+                m.text = text.clone();
+                let id = m.sid;
+                self.command(Command::Edit { id, text });
             }
         } else {
-            let id = format!("{}-{}", data::now_nanos(), self.store.new_id());
-            let peer = self.store.chats[idx].peer.clone();
-            let message = Message { from_me: true, text, ts: data::now(), edited: false, audio: None, id, pending: peer.is_some() };
-            self.store.chats[idx].messages.push(message.clone());
-            // Grava antes de enviar: se o app fechar, a mensagem é reenviada.
-            self.save_now();
-            if let Some(p) = &peer {
-                self.send_to_peer(p, &message);
-            }
-            self.chat.sent = self.chat.open.map(|id| (id, anim::now(ctx)));
+            self.push_message(ctx, idx, text, None);
         }
         self.mark_dirty();
         ctx.request_repaint();
+    }
+
+    fn push_message(&mut self, ctx: &egui::Context, idx: usize, text: String, audio: Option<Audio>) {
+        let local = format!("l{}", data::now_nanos());
+        let to = self.store.chats[idx].peer.clone();
+        let command = match &audio {
+            Some(a) => Command::SendAudio { local: local.clone(), to, path: a.path.clone() },
+            None => Command::Send { local: local.clone(), to, text: text.clone() },
+        };
+        self.store.chats[idx].messages.push(Message {
+            sid: 0,
+            id: local,
+            from_me: true,
+            text,
+            ts: data::now(),
+            edited: false,
+            audio,
+            pending: true,
+            failed: false,
+        });
+        // Grava antes de enviar: se o app fechar, a mensagem é reenviada.
+        self.save_now();
+        self.command(command);
+        self.chat.sent = self.chat.open.map(|id| (id, anim::now(ctx)));
     }
 
     fn start_recording(&mut self, ctx: &egui::Context) {
@@ -193,18 +209,10 @@ impl CallMeApp {
                     secs: (rec.secs.round() as u32).max(1),
                     levels: shrink_levels(&rec.levels),
                     path: rec.path,
+                    media: String::new(),
                 };
-                self.store.chats[idx].messages.push(Message {
-                    from_me: true,
-                    text: String::new(),
-                    ts: data::now(),
-                    edited: false,
-                    audio: Some(audio),
-                    id: String::new(),
-                    pending: false,
-                });
-                self.chat.sent = self.chat.open.map(|id| (id, now));
-                self.mark_dirty();
+                let ctx = ui.ctx().clone();
+                self.push_message(&ctx, idx, String::new(), Some(audio));
             } else {
                 data::remove_media_file(&rec.path);
             }
@@ -240,12 +248,13 @@ impl CallMeApp {
     }
 
     pub fn message_menu(&mut self, ui: &mut Ui, idx: usize) {
-        let Some(i) = self.chat.menu else { return };
-        let Some(m) = self.store.chats[idx].messages.get(i) else {
+        let Some(local) = self.chat.menu.clone() else { return };
+        let messages = &self.store.chats[idx].messages;
+        let Some((i, m)) = messages.iter().enumerate().find(|(_, m)| m.id == local) else {
             self.chat.menu = None;
             return;
         };
-        let is_text = m.audio.is_none() && self.store.chats[idx].peer.is_none();
+        let is_text = m.audio.is_none() && m.sid != 0;
         let (mut edit, mut delete, mut close) = (false, false, false);
         let width = (ui.ctx().content_rect().width() - 64.0).min(260.0);
         let modal = Modal::new(egui::Id::NULL.with("msg_menu")).show(ui.ctx(), |ui| {
@@ -264,11 +273,12 @@ impl CallMeApp {
             }
         });
         if edit {
-            self.chat.editing = Some(i);
+            self.chat.editing = Some(local.clone());
             self.chat.draft = self.store.chats[idx].messages[i].text.clone();
         }
         if delete {
             let m = self.store.chats[idx].messages.remove(i);
+            self.command(if m.sid != 0 { Command::Delete(m.sid) } else { Command::Cancel(local) });
             if let Some(a) = m.audio {
                 if self.chat.playing.as_ref() == Some(&a.path) {
                     self.chat.playing = None;
@@ -276,7 +286,6 @@ impl CallMeApp {
                 }
                 data::remove_media_file(&a.path);
             }
-            // As posições mudaram.
             if self.chat.editing.take().is_some() {
                 self.chat.draft.clear();
             }
