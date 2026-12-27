@@ -1,4 +1,4 @@
-//! Teste de ponta a ponta contra o servidor local (`wrangler dev` em web-server/).
+//! Teste de ponta a ponta contra o servidor local (`o servidor local, ver supabase/local.mjs).
 
 use super::*;
 
@@ -13,7 +13,9 @@ fn wait<T>(net: &Net, mut pick: impl FnMut(Event) -> Option<T>) -> T {
 }
 
 fn account(server: &str, name: &str, dir: &Path) -> Net {
-    let net = Net::start_at(server.to_string(), dir, Session::default(), || {}).unwrap();
+    let dir = dir.join(name);
+    fs::create_dir_all(&dir).unwrap();
+    let net = Net::start_at(server.to_string(), &dir, Session::default(), || {}).unwrap();
     let (username, password) = (name.to_string(), "senha-de-teste".to_string());
     net.send(Command::Auth { register: true, username, password, name: name.into(), invite: String::new() });
     wait(&net, |e| match e {
@@ -21,6 +23,7 @@ fn account(server: &str, name: &str, dir: &Path) -> Net {
         Event::AuthError(e) => panic!("{e}"),
         _ => None,
     });
+    wait(&net, |e| matches!(e, Event::Status(None)).then_some(()));
     net
 }
 
@@ -43,12 +46,12 @@ fn conta_mensagens_midias_e_anotacoes() {
 
     a.send(Command::Send { local: "1".into(), to: bia.clone(), text: "oi".into() });
     let id = got(&b, "oi");
-    a.send(Command::Edit { id, text: "olá".into() });
+    a.send(Command::Edit { id, to: bia.clone(), text: "olá".into() });
     wait(&b, |e| match e {
         Event::Sync(s) => s.changes.iter().any(|c| c.id == id && c.text == "olá" && c.edited == 1).then_some(()),
         _ => None,
     });
-    a.send(Command::Delete(id));
+    a.send(Command::Delete(id, String::new()));
     wait(&b, |e| match e {
         Event::Sync(s) => s.changes.iter().any(|c| c.id == id && c.deleted == 1).then_some(()),
         _ => None,
@@ -68,7 +71,7 @@ fn conta_mensagens_midias_e_anotacoes() {
         _ => None,
     });
     let path = dir.join("baixado");
-    b.send(Command::Fetch { media: post.media.clone().unwrap(), path: path.clone() });
+    b.send(Command::Fetch { media: post.media.clone().unwrap(), path: path.clone(), key: String::new() });
     wait(&b, |e| matches!(e, Event::Fetched(_)).then_some(()));
     assert_eq!(fs::read(path).unwrap(), b"GIF89a-teste");
     b.send(Command::Like { id: post.id, liked: true });

@@ -112,7 +112,8 @@ impl CallMeApp {
                 m.edited = true;
                 m.text = text.clone();
                 let id = m.sid;
-                self.command(Command::Edit { id, text });
+                let to = self.store.chats[idx].peer.clone();
+                self.command(Command::Edit { id, to, text });
             }
         } else {
             self.push_message(ctx, idx, text, None);
@@ -212,6 +213,7 @@ impl CallMeApp {
                     levels: shrink_levels(&rec.levels),
                     path: rec.path,
                     media: String::new(),
+                    key: String::new(),
                 };
                 let ctx = ui.ctx().clone();
                 self.push_message(&ctx, idx, String::new(), Some(audio));
@@ -280,7 +282,8 @@ impl CallMeApp {
         }
         if delete {
             let m = self.store.chats[idx].messages.remove(i);
-            self.command(if m.sid != 0 { Command::Delete(m.sid) } else { Command::Cancel(local) });
+            let media = m.audio.as_ref().map(|a| a.media.clone()).unwrap_or_default();
+            self.command(if m.sid != 0 { Command::Delete(m.sid, media) } else { Command::Cancel(local) });
             if let Some(a) = m.audio {
                 if self.chat.playing.as_ref() == Some(&a.path) {
                     self.chat.playing = None;

@@ -1,6 +1,6 @@
 // Grupos do Call-Me: membros, admins, permissões e mensagens. `wire` encaixa as rotas na API.
 export default function wire(routes, h) {
-  const { json, fail, body, str, username, userByName, ownMedia, dropMedia, limit, attempt, now, notify } = h;
+  const { json, fail, body, str, username, userByName, ownMedia, dropMedia, limit, attempt, now, notify, sealed } = h;
   const MAX = 256;
   const LAST = "(SELECT COALESCE(MAX(id), 0) FROM messages)";
   const SEE = `EXISTS (SELECT 1 FROM grupo_membros g WHERE g.group_id = m.group_id AND g.user_id = ?1
@@ -136,7 +136,8 @@ export default function wire(routes, h) {
     const after = Number(url.searchParams.get("after")) || 0;
     const rev = Number(url.searchParams.get("rev")) || 0;
     const messages = await all(db, `${MSG} WHERE m.id > ?2 AND ((m.group_id IS NULL AND (m.from_id = ?1 OR m.to_id = ?1)) OR ${SEE}) ORDER BY m.id LIMIT 500`, user.id, after);
-    const changes = await all(db, `SELECT m.id, m.text, m.edited, m.deleted, m.changed FROM messages m
+    const changes = await all(db, `SELECT m.id, f.username AS "from", COALESCE(t.username, '') AS "to", m.group_id AS "group", m.text, m.edited, m.deleted, m.changed
+      FROM messages m JOIN users f ON f.id = m.from_id LEFT JOIN users t ON t.id = m.to_id
       WHERE m.changed > ?2 AND ((m.group_id IS NULL AND (m.from_id = ?1 OR m.to_id = ?1)) OR ${SEE}) ORDER BY m.changed LIMIT 500`, user.id, rev);
     const ids = await all(db, "SELECT group_id FROM grupo_membros WHERE user_id = ?", user.id);
     const groups = [];
@@ -148,14 +149,14 @@ export default function wire(routes, h) {
     const data = await body(req.clone());
     if (data.group === undefined) return base(c);
     const gid = Number(data.group);
-    const text = str(data.text, 2e3, { required: true, label: "Mensagem" });
+    const text = sealed(fail, data.text);
     const g = await member(db, gid, user);
     if (g.send_admins && !g.admin) fail(403, "Só admins podem enviar mensagens neste grupo.");
     await limit(db, `msg:${user.id}`, 60, 60);
     await attempt(db, `msg:${user.id}`);
     const row = await one(db, "INSERT INTO messages (from_id, to_id, group_id, text, ts) VALUES (?, 0, ?, ?, ?) RETURNING id, ts", user.id, gid, text, now());
     const others = await all(db, "SELECT user_id FROM grupo_membros WHERE group_id = ? AND user_id <> ? AND until IS NULL", gid, user.id);
-    const shown = text.startsWith("🎤 Áudio #") ? "🎤 Áudio" : text;
+    const shown = "🔒 Nova mensagem";
     ctx?.waitUntil(Promise.all(others.map((o) => notify(env, o.user_id, { name: g.name, username: `#${gid}` }, `${user.name}: ${shown}`))).catch((e) => console.error("push", e)));
     return json({ id: row.id, from: user.username, to: "", group: gid, text, ts: row.ts });
   });

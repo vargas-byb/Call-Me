@@ -1,4 +1,5 @@
 // Call-Me Web. Todo texto vindo do servidor entra como nó de texto (nunca innerHTML).
+import { SEALED, UNREADABLE, loadKey, seal, open } from "./e2ee.js";
 const app = document.getElementById("app");
 const local = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
@@ -9,6 +10,7 @@ const MAX_MEDIA = 25 * 1024 * 1024;
 
 let token = local.get("token"), me = null, epoch = 0, last = 0;
 let rev = 0, editing = null, messages = [], users = new Map(), media = new Map(), read = {};
+let device = null, directory = new Map();
 let pending = [], drafts = new Map(), sequence = 0;
 let dirty = false, shownHash = "", polling = false, failures = 0;
 
@@ -101,12 +103,45 @@ const api = async (...args) => (await request(...args)).json();
 
 function reset() {
   epoch++; token = null; me = null; last = 0; rev = 0; editing = null; dirty = false; failures = 0;
-  messages = []; pending = []; users = new Map(); drafts = new Map(); read = {};
+  device = null; directory = new Map(); messages = []; pending = []; users = new Map(); drafts = new Map(); read = {};
   media.forEach((p) => p.then(URL.revokeObjectURL, () => {})); media = new Map();
   local.set("token", null);
   history.replaceState(null, "", location.pathname);
   document.title = "Call-Me Web";
 }
+
+/* ------------------------------------------------------------ Ponta a ponta -- */
+
+async function keysOf(peer, fresh = false) {
+  if (fresh || !directory.has(peer)) directory.set(peer, (await api(`/keys?peer=${encodeURIComponent(peer)}`)).users);
+  return directory.get(peer);
+}
+/** Cifra para todos os aparelhos da conversa (e os meus outros). */
+async function sealFor(peer, text) {
+  const users = await keysOf(peer, true);
+  const keys = Object.values(users).flatMap((u) => (u.active.length ? u.active : u.all));
+  if (!peer.startsWith("#") && !users[peer]?.all.length) throw new Error(`@${peer} precisa abrir o Call-Me atualizado antes de receber mensagens.`);
+  return seal(device, keys, text, `${me.username}|${peer}`);
+}
+/** Troca o texto cifrado pelo original; mensagens antigas, sem cifra, passam direto. */
+async function unseal(m) {
+  if (m.sys || !m.text?.startsWith(SEALED)) return;
+  const conversation = m.group ? groupKey(m.group) : m.to;
+  const peer = m.group ? conversation : m.from === me.username ? m.to : m.from;
+  const aad = `${m.from}|${conversation}`;
+  try {
+    let trusted = (await keysOf(peer))[m.from]?.all;
+    try { m.text = await open(device, trusted ?? [], m.text, aad); } catch {
+      // Aparelho novo do outro lado: atualiza a lista de chaves uma vez.
+      trusted = (await keysOf(peer, true))[m.from]?.all ?? [];
+      m.text = await open(device, trusted, m.text, aad);
+    }
+  } catch { m.text = UNREADABLE; }
+}
+addEventListener("callme-audio", async (e) => {
+  const { to, text } = e.detail;
+  deliver({ key: ++sequence, to, text });
+});
 
 /* ------------------------------------------------------------------ Mídia -- */
 
@@ -223,6 +258,13 @@ async function pull() {
     data = await api(`/sync?g=1&after=${last}&rev=${rev}`);
     if (mine !== epoch) return false;
     me = data.me;
+    if (!device) {
+      const key = await loadKey(me.username);
+      await api("/keys", "PUT", { key: key.pub });
+      device = key;
+    }
+    for (const m of data.messages) if (!m.deleted) await unseal(m);
+    for (const c of data.changes ?? []) if (!c.deleted) await unseal(c);
     data.users.forEach((u) => {
       const old = users.get(u.username);
       if (old && (old.name !== u.name || old.photo !== u.photo)) changed = true;
@@ -389,13 +431,15 @@ function chats(shell, peer) {
 
 function messageActions(m) {
   const change = async (method, data) => {
-    await api(`/messages/${m.id}`, method, data);
+    const audio = m.text.match(/^🎤 Áudio #([0-9a-f]{32})/)?.[1];
+    const peer = other(m);
+    await api(`/messages/${m.id}${method === "DELETE" && audio ? `?media=${audio}` : ""}`, method, data && { text: await sealFor(peer, data.text) });
     editing = null;
     await sync();
     redraw();
   };
   return el("div", { className: "msg-actions" },
-    !/^🎤 Áudio #[0-9a-f]{32}$/.test(m.text) && button("Editar", async () => {
+    !/^🎤 Áudio #/.test(m.text) && m.text !== UNREADABLE && button("Editar", async () => {
       const text = prompt("Editar mensagem", m.text)?.trim();
       if (text && text !== m.text) await change("PUT", { text });
     }, "link"),
@@ -411,7 +455,8 @@ async function deliver(item) {
   if (!pending.includes(item)) pending.push(item);
   redraw(true);
   try {
-    await api("/messages", "POST", item.to.startsWith("#") ? { group: Number(item.to.slice(1)), text: item.text } : { to: item.to, text: item.text });
+    const text = await sealFor(item.to, item.text);
+    await api("/messages", "POST", item.to.startsWith("#") ? { group: Number(item.to.slice(1)), text } : { to: item.to, text });
   } catch (e) {
     if (mine !== epoch) return;
     item.failed = true; redraw(); toast(e.message);
@@ -481,10 +526,11 @@ function fillMessages(box, peer, toBottom) {
     return sep ? [sep, bubble] : [bubble];
   });
   pending.filter((p) => p.to === peer).forEach((p) => {
+    if (p.text.startsWith("🎤 Áudio #")) p = Object.assign(p, { label: "🎤 Áudio" });
     const status = p.failed
       ? button("Não enviada. Tentar de novo", () => { deliver(p); }, "retry")
       : el("time", { textContent: "Enviando…" });
-    nodes.push(el("div", { className: "msg me waiting" }, ...linkify(p.text), status));
+    nodes.push(el("div", { className: "msg me waiting" }, ...linkify(p.label ?? p.text), status));
   });
   if (!nodes.length) nodes.push(note("Mande a primeira mensagem."));
   box.replaceChildren(...nodes);

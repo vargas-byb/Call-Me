@@ -156,6 +156,7 @@ async function deleteMe({ req, db, env, user }) {
     run("DELETE FROM messages WHERE from_id = ? OR to_id = ?", id, id),
     run("DELETE FROM media WHERE owner_id = ?", id),
     run("DELETE FROM sessions WHERE user_id = ?", id),
+    run("DELETE FROM device_keys WHERE user_id = ?", id),
     run("DELETE FROM push_tokens WHERE user_id = ?", id),
     run("DELETE FROM users WHERE id = ?", id),
   ]);
@@ -187,8 +188,9 @@ async function sync({ db, url, user }) {
   const rev = Number(url.searchParams.get("rev")) || 0;
   const changes = await db
     .prepare(
-      `SELECT id, text, edited, deleted, changed FROM messages
-        WHERE (from_id = ?1 OR to_id = ?1) AND changed > ?2 ORDER BY changed LIMIT 500`,
+      `SELECT m.id, f.username AS "from", t.username AS "to", m.text, m.edited, m.deleted, m.changed
+         FROM messages m JOIN users f ON f.id = m.from_id JOIN users t ON t.id = m.to_id
+        WHERE (m.from_id = ?1 OR m.to_id = ?1) AND m.changed > ?2 ORDER BY m.changed LIMIT 500`,
     )
     .bind(user.id, rev)
     .all();
@@ -203,7 +205,7 @@ async function sync({ db, url, user }) {
 }
 async function sendMessage({ req, db, env, user, ctx }) {
   const data = await body(req);
-  const text = str(data.text, 2e3, { required: true, label: "Mensagem" });
+  const text = sealed(fail, data.text);
   const to = await userByName(db, data.to);
   await limit(db, `msg:${user.id}`, 60, 60);
   await attempt(db, `msg:${user.id}`);
@@ -222,22 +224,22 @@ async function ownMessage(db, id, user) {
 }
 const NEXT_CHANGE = "(SELECT COALESCE(MAX(changed), 0) + 1 FROM messages)";
 async function editMessage({ req, db, user, params }) {
-  const text = str((await body(req)).text, 2e3, { required: true, label: "Mensagem" });
+  const text = sealed(fail, (await body(req)).text);
   const m = await ownMessage(db, Number(params[0]), user);
-  if (AUDIO.test(m.text) || AUDIO.test(text)) fail(400, "Áudio não pode ser editado.");
   await db
     .prepare(`UPDATE messages SET text = ?, edited = 1, changed = ${NEXT_CHANGE} WHERE id = ?`)
     .bind(text, m.id)
     .run();
   return json({});
 }
-async function deleteMessage({ db, env, user, params }) {
+async function deleteMessage({ db, env, url, user, params }) {
   const m = await ownMessage(db, Number(params[0]), user);
   await db
     .prepare(`UPDATE messages SET text = '', deleted = 1, changed = ${NEXT_CHANGE} WHERE id = ?`)
     .bind(m.id)
     .run();
-  const audio = m.text.match(AUDIO)?.[1];
+  // Cifrada, só quem enviou sabe qual era o áudio.
+  const audio = url.searchParams.get("media") ?? m.text.match(AUDIO)?.[1];
   if (audio && (await db.prepare("SELECT 1 FROM media WHERE id = ? AND owner_id = ?").bind(audio, user.id).first())) {
     await dropMedia(env, audio);
   }
@@ -472,8 +474,10 @@ const PRIVATE = [
 ];
 import { notify } from "./push.js";
 import wire from "./groups.js";
+import e2ee, { sealed } from "./e2ee.js";
 
-wire(PRIVATE, { json, fail, body, str, username, userByName, ownMedia, dropMedia, limit, attempt, now, notify });
+e2ee(PRIVATE, { json, fail, body, userByName });
+wire(PRIVATE, { json, fail, body, str, username, userByName, ownMedia, dropMedia, limit, attempt, now, notify, sealed });
 
 export default async function api(req, env, exec, ip) {
   const url = new URL(req.url);

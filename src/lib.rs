@@ -3,6 +3,7 @@
 mod anim;
 mod app;
 mod data;
+mod e2ee;
 mod net;
 mod platform;
 mod screens;

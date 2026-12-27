@@ -79,13 +79,17 @@ pub struct Audio {
     /// Id da mídia no servidor, para baixar.
     #[serde(default)]
     pub media: String,
+    /// Chave do arquivo cifrado no servidor.
+    #[serde(default)]
+    pub key: String,
 }
 
 /// Texto que representa um áudio (o mesmo que a web usa).
 pub const AUDIO_PREFIX: &str = "🎤 Áudio #";
 
 pub fn audio_id(text: &str) -> Option<&str> {
-    text.strip_prefix(AUDIO_PREFIX).filter(|id| crate::net::valid_media_id(id))
+    let rest = text.strip_prefix(AUDIO_PREFIX)?;
+    Some(rest.split_once(':').map_or(rest, |(id, _)| id)).filter(|id| crate::net::valid_media_id(id))
 }
 
 /// Mensagens somem do aparelho depois de 7 dias.

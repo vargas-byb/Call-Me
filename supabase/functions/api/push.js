@@ -47,7 +47,7 @@ export async function notify(env, userId, from, text) {
   if (!results.length) return;
   const account = JSON.parse(env.FCM_SERVICE_ACCOUNT);
   const bearer = await accessToken(account);
-  const body = text.startsWith("🎤 Áudio #") ? "🎤 Áudio" : [...text].slice(0, 200).join("");
+  const body = text.startsWith("🔒") ? "🔒 Nova mensagem" : text.slice(0, 200);
   await Promise.all(
     results.map(async ({ token }) => {
       const res = await fetch(`https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`, {

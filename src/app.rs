@@ -316,7 +316,12 @@ impl CallMeApp {
                     if m.id == local {
                         m.pending = false;
                         match &result {
-                            Ok((sid, ts)) => (m.sid, m.ts) = (*sid, *ts),
+                            Ok((sid, ts, media)) => {
+                                (m.sid, m.ts) = (*sid, *ts);
+                                if let Some(a) = &mut m.audio {
+                                    a.media.clone_from(media);
+                                }
+                            }
                             Err(e) => {
                                 m.failed = true;
                                 self.net_status = Some(e.clone());
@@ -433,6 +438,7 @@ impl CallMeApp {
                 secs: 0,
                 levels: vec![30; 24],
                 media: id.to_string(),
+                key: w.text.rsplit_once(':').map(|(_, key)| key.to_string()).unwrap_or_default(),
             });
             self.store.chats[i].messages.push(data::Message {
                 sid: w.id,
@@ -487,7 +493,9 @@ impl CallMeApp {
     pub fn fetch(&mut self, id: &str, ext: &str) {
         let path = PathBuf::from(self.media_path(id, ext));
         if self.net.is_some() && !path.exists() && self.requested.insert(id.to_string()) {
-            self.command(Command::Fetch { media: id.to_string(), path });
+            let audios = self.store.chats.iter().flat_map(|c| &c.messages).filter_map(|m| m.audio.as_ref());
+            let key = audios.into_iter().find(|a| a.media == id).map(|a| a.key.clone()).unwrap_or_default();
+            self.command(Command::Fetch { media: id.to_string(), path, key });
         }
     }
 
