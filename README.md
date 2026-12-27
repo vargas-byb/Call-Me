@@ -97,35 +97,18 @@ Escolher e abrir fotos ou vídeos só funciona no Android.
 ### Site e servidor
 
 - `web/`: site e Call-Me Web (Worker `call-me-site`, só arquivos estáticos).
-- `web-server/`: API usada pela web e pelo app (Worker `call-me`, D1 e KV).
+- `supabase/`: API usada pela web e pelo app (Edge Function `api`, Postgres e Storage).
+- `web-server/`: Worker `call-me`, que só repassa `call-me.app.br` para o Supabase (segredo `PROXY_KEY`, igual a `proxy_key` na tabela `config`).
 
 ```bash
-cd web-server
-npx wrangler d1 execute call-me --remote --file migration.sql   # uma única vez
-npx wrangler deploy
+supabase functions deploy api --no-verify-jwt --project-ref kpaksmitenzqnuykwbav
 ```
-
-Teste: rode `npx wrangler dev --port 8788` (com `schema.sql` e `migration.sql` no banco local) e
-`CALL_ME_TEST_SERVER=http://127.0.0.1:8788 cargo test -- --include-ignored`.
 
 ### Notificações (Firebase)
 
 1. Crie um projeto no [Firebase](https://console.firebase.google.com) e adicione um app Android com o pacote `com.callme.app`.
 2. Coloque o `google-services.json` em `android/app/`.
-3. Em *Configurações do projeto → Contas de serviço*, gere uma chave e salve no servidor:
-   `npx wrangler secret put FCM_SERVICE_ACCOUNT` (cole o JSON). **Não envie essa chave para o GitHub.**
-
-### Compilar o APK localmente
-
-Requer JDK 17, Gradle 8.14, Android SDK 36 e NDK 28.
-
-```bash
-cargo install cargo-ndk
-rustup target add aarch64-linux-android
-
-cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release --lib
-gradle -p android assembleRelease
-```
+3. Em *Configurações do projeto → Contas de serviço*, gere uma chave e salve no servidor: no Supabase, em *Edge Functions → Secrets*, com o nome `FCM_SERVICE_ACCOUNT`.
 
 O APK é gerado em `android/app/build/outputs/apk/release/`.
 
