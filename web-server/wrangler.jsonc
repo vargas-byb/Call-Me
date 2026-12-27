@@ -16,6 +16,7 @@
     { "pattern": "call-me.app.br/comments*", "zone_name": "call-me.app.br" },
     { "pattern": "call-me.app.br/notes*", "zone_name": "call-me.app.br" },
     { "pattern": "call-me.app.br/groups*", "zone_name": "call-me.app.br" },
-    { "pattern": "call-me.app.br/push*", "zone_name": "call-me.app.br" }
+    { "pattern": "call-me.app.br/push*", "zone_name": "call-me.app.br" },
+    { "pattern": "call-me.app.br/keys*", "zone_name": "call-me.app.br" }
   ]
 }
