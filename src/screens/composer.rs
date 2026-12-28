@@ -10,10 +10,10 @@ use eframe::egui::{
 use super::chats::clock;
 use crate::{
     anim,
-    app::{CallMeApp, Recording},
+    app::{CallMeApp, PickFor, Recording},
     data::{self, Audio, Message},
     net::Command,
-    platform,
+    platform::{self, PickMode},
     theme::{self, Icon},
 };
 
@@ -83,13 +83,21 @@ impl CallMeApp {
                     ui.memory_mut(|m| m.surrender_focus(f));
                 }
             }
-            let w = ui.available_width() - 48.0 - 6.0;
+            let typing_now = !self.chat.draft.trim().is_empty() || self.chat.editing.is_some();
+            let attach = if typing_now { 0.0 } else { 40.0 + 6.0 };
+            let w = ui.available_width() - 48.0 - 6.0 - attach;
             let r = theme::pill_input(ui, "chat_draft", &mut self.chat.draft, "Mensagem", w, 48.0, 2000);
             if r.gained_focus() {
                 self.chat.emoji_open = false;
             }
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             let typing = !self.chat.draft.trim().is_empty() || self.chat.editing.is_some();
+            if !typing && theme::icon_button(ui, Icon::Plus, 40.0, None, theme::MUTED).clicked() {
+                self.pick_for = Some(PickFor::ChatPhoto);
+                if platform::request_pick(PickMode::Image, false).is_err() {
+                    self.pick_for = None;
+                }
+            }
             let icon = if typing { Icon::Send } else { Icon::Mic };
             let clicked =
                 theme::icon_button(ui, icon, 48.0, Some(theme::ACCENT), theme::ON_ACCENT).clicked();
@@ -115,18 +123,31 @@ impl CallMeApp {
                 self.command(Command::Edit { id, text });
             }
         } else {
-            self.push_message(ctx, idx, text, None);
+            self.push_message(ctx, idx, text, None, None);
         }
         self.mark_dirty();
         ctx.request_repaint();
     }
 
-    fn push_message(&mut self, ctx: &egui::Context, idx: usize, text: String, audio: Option<Audio>) {
+    pub fn send_photo(&mut self, ctx: &egui::Context, path: String) {
+        let open = self.chat.open;
+        match open.and_then(|id| self.store.chats.iter().position(|c| c.id == id)) {
+            Some(idx) => {
+                self.push_message(ctx, idx, String::new(), None, Some(path));
+            }
+            None => data::remove_media_file(&path),
+        }
+    }
+
+    fn push_message(&mut self, ctx: &egui::Context, idx: usize, text: String, audio: Option<Audio>, photo: Option<String>) {
         let local = format!("l{}", data::now_nanos());
         let to = self.store.chats[idx].peer.clone();
         let command = match &audio {
             Some(a) => Command::SendAudio { local: local.clone(), to, path: a.path.clone() },
-            None => Command::Send { local: local.clone(), to, text: text.clone() },
+            None => match &photo {
+                Some(p) => Command::SendPhoto { local: local.clone(), to, path: p.clone() },
+                None => Command::Send { local: local.clone(), to, text: text.clone() },
+            },
         };
         self.store.chats[idx].messages.push(Message {
             sid: 0,
@@ -136,6 +157,7 @@ impl CallMeApp {
             ts: data::now(),
             edited: false,
             audio,
+            photo,
             author: String::new(),
             system: false,
             pending: true,
@@ -214,7 +236,7 @@ impl CallMeApp {
                     media: String::new(),
                 };
                 let ctx = ui.ctx().clone();
-                self.push_message(&ctx, idx, String::new(), Some(audio));
+                self.push_message(&ctx, idx, String::new(), Some(audio), None);
             } else {
                 data::remove_media_file(&rec.path);
             }
@@ -256,7 +278,7 @@ impl CallMeApp {
             self.chat.menu = None;
             return;
         };
-        let is_text = m.audio.is_none() && m.sid != 0;
+        let is_text = m.audio.is_none() && m.photo.is_none() && m.sid != 0;
         let (mut edit, mut delete, mut close) = (false, false, false);
         let width = (ui.ctx().content_rect().width() - 64.0).min(260.0);
         let modal = Modal::new(egui::Id::NULL.with("msg_menu")).show(ui.ctx(), |ui| {
@@ -281,6 +303,9 @@ impl CallMeApp {
         if delete {
             let m = self.store.chats[idx].messages.remove(i);
             self.command(if m.sid != 0 { Command::Delete(m.sid) } else { Command::Cancel(local) });
+            if let Some(p) = &m.photo {
+                data::remove_media_file(p);
+            }
             if let Some(a) = m.audio {
                 if self.chat.playing.as_ref() == Some(&a.path) {
                     self.chat.playing = None;

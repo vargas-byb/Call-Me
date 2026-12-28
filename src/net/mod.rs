@@ -79,6 +79,7 @@ pub enum Command {
     Active(bool),
     Find(String),
     Send { local: String, to: String, text: String },
+    SendPhoto { local: String, to: String, path: String },
     SendAudio { local: String, to: String, path: String },
     Edit { id: u64, text: String },
     Delete(u64),
@@ -469,6 +470,12 @@ impl Worker {
             Command::SendAudio { local, to, path } => self.spawn(move |api, emit, tx| match api.upload(&path) {
                 Ok(id) => {
                     let _ = tx.send(Command::Send { local, to, text: format!("{}{id}", crate::data::AUDIO_PREFIX) });
+                }
+                Err(f) => emit(Event::Sent { local, result: Err(f.text()) }),
+            }),
+            Command::SendPhoto { local, to, path } => self.spawn(move |api, emit, tx| match api.upload(&path) {
+                Ok(id) => {
+                    let _ = tx.send(Command::Send { local, to, text: format!("{}{id}", crate::data::PHOTO_PREFIX) });
                 }
                 Err(f) => emit(Event::Sent { local, result: Err(f.text()) }),
             }),

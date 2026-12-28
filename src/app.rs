@@ -34,6 +34,7 @@ pub enum PickFor {
     PostMedia,
     Avatar,
     GroupPhoto,
+    ChatPhoto,
 }
 
 #[derive(Default)]
@@ -230,7 +231,10 @@ impl CallMeApp {
             for m in c.messages.iter().filter(|m| m.pending) {
                 match &m.audio {
                     Some(a) => self.command(Command::SendAudio { local: m.id.clone(), to: c.peer.clone(), path: a.path.clone() }),
-                    None => self.command(Command::Send { local: m.id.clone(), to: c.peer.clone(), text: m.text.clone() }),
+                    None => match &m.photo {
+                        Some(p) => self.command(Command::SendPhoto { local: m.id.clone(), to: c.peer.clone(), path: p.clone() }),
+                        None => self.command(Command::Send { local: m.id.clone(), to: c.peer.clone(), text: m.text.clone() }),
+                    },
                 }
             }
         }
@@ -434,14 +438,16 @@ impl CallMeApp {
                 levels: vec![30; 24],
                 media: id.to_string(),
             });
+            let photo = data::photo_id(&w.text).map(|id| self.media_path(id, "jpg"));
             self.store.chats[i].messages.push(data::Message {
                 sid: w.id,
                 id: format!("s{}", w.id),
                 from_me,
-                text: if audio.is_some() { String::new() } else { w.text },
+                text: if audio.is_some() || photo.is_some() { String::new() } else { w.text },
                 ts: w.ts,
                 edited: w.edited != 0,
                 audio,
+                photo,
                 author: w.from,
                 system: w.sys != 0,
                 pending: false,
@@ -500,6 +506,9 @@ impl CallMeApp {
         wanted.extend(photos.chain(mine).chain(posts.flatten()).map(|id| (id, "jpg")));
         let audios = self.store.chats.iter().flat_map(|c| &c.messages).filter_map(|m| m.audio.as_ref());
         wanted.extend(audios.filter(|a| !a.media.is_empty()).map(|a| (a.media.clone(), "m4a")));
+        let sent = self.store.chats.iter().flat_map(|c| &c.messages).filter_map(|m| m.photo.as_deref());
+        // Fotos recebidas: o nome do arquivo é "s_<id>.jpg".
+        wanted.extend(sent.filter_map(|p| std::path::Path::new(p).file_stem()?.to_str()?.strip_prefix("s_").map(|id| (id.to_string(), "jpg"))));
         for (id, ext) in wanted {
             self.fetch(&id, ext);
         }
@@ -551,7 +560,7 @@ impl CallMeApp {
         self.dirty = false;
     }
 
-    fn on_picked(&mut self, p: Picked) {
+    fn on_picked(&mut self, ctx: &egui::Context, p: Picked) {
         let kind = if p.is_video { MediaKind::Video } else { MediaKind::Image };
         let target = self.pick_for.take();
         if p.path.is_empty() {
@@ -582,6 +591,7 @@ impl CallMeApp {
                 self.me.photo = Some(p.path);
                 self.me.status = None;
             }
+            Some(PickFor::ChatPhoto) if self.chat.open.is_some() => self.send_photo(ctx, p.path),
             // A tela que pediu o arquivo já foi fechada.
             _ => data::remove_media_file(&p.path),
         }
@@ -971,7 +981,7 @@ impl eframe::App for CallMeApp {
             }
         }
         if let Some(p) = platform::take_picked() {
-            self.on_picked(p);
+            self.on_picked(ctx, p);
         }
         // Botão "voltar" do Android: fecha a tela de detalhe aberta.
         let back = ctx.input(|i| {

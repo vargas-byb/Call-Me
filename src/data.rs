@@ -55,6 +55,9 @@ pub struct Message {
     pub edited: bool,
     #[serde(default)]
     pub audio: Option<Audio>,
+    /// Caminho local da foto enviada na conversa.
+    #[serde(default)]
+    pub photo: Option<String>,
     /// @usuário de quem enviou (usado nos grupos).
     #[serde(default)]
     pub author: String,
@@ -83,6 +86,11 @@ pub struct Audio {
 
 /// Texto que representa um áudio (o mesmo que a web usa).
 pub const AUDIO_PREFIX: &str = "🎤 Áudio #";
+pub const PHOTO_PREFIX: &str = "📷 Foto #";
+
+pub fn photo_id(text: &str) -> Option<&str> {
+    text.strip_prefix(PHOTO_PREFIX).filter(|id| crate::net::valid_media_id(id))
+}
 
 pub fn audio_id(text: &str) -> Option<&str> {
     text.strip_prefix(AUDIO_PREFIX).filter(|id| crate::net::valid_media_id(id))
@@ -212,6 +220,9 @@ impl Store {
                     changed = true;
                     if let Some(a) = &m.audio {
                         remove_media_file(&a.path);
+                    }
+                    if let Some(p) = &m.photo {
+                        remove_media_file(p);
                     }
                 }
                 keep

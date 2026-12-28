@@ -92,3 +92,4 @@ dialog.group::backdrop{background:#000a}
 .member{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.member .by{flex:1;margin:0}.tag{font-style:normal;font-size:11px;border:1px solid var(--mu);color:var(--mu);border-radius:6px;padding:1px 6px}
 .group-head{display:flex;gap:12px;align-items:center;flex:1;min-width:0;background:none;border:0;color:inherit;text-align:left;font:inherit;cursor:pointer}.group-head .who{display:flex;flex-direction:column;min-width:0}.group-head small{color:var(--mu);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .msg .author{display:block;font-size:12px;opacity:.7}
+.msg img.photo { display: block; width: min(240px, 60vw); height: 240px; object-fit: cover; border-radius: 12px; cursor: pointer; }

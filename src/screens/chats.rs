@@ -233,6 +233,7 @@ impl CallMeApp {
 
         let mut menu = None;
         let mut play = None;
+        let mut open: Option<String> = None;
         let mut sheet = None;
         egui::CentralPanel::default()
             .frame(Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(10, 0)))
@@ -283,6 +284,7 @@ impl CallMeApp {
                             match tap {
                                 Some(Tap::Menu) if m.from_me => menu = Some(m.id.clone()),
                                 Some(Tap::Play) => play = m.audio.as_ref().map(|a| a.path.clone()),
+                                Some(Tap::Open) => open = m.photo.clone(),
                                 _ => {}
                             }
                         }
@@ -293,6 +295,9 @@ impl CallMeApp {
         if menu.is_some() && self.chat.rec.is_none() {
             self.chat.menu = menu;
             self.chat.emoji_open = false;
+        }
+        if let Some(path) = open {
+            let _ = platform::open_media(&path, false);
         }
         if let Some(path) = play {
             self.toggle_audio(path);
@@ -391,7 +396,7 @@ fn chat_row(ui: &mut Ui, chat: &Chat, photo: Option<&str>) -> egui::Response {
     let preview = match last {
         Some(m) if m.system => "Atualização do grupo".to_string(),
         Some(m) => {
-            let body = if m.audio.is_some() { "🎤 Áudio" } else { m.text.as_str() };
+            let body = if m.audio.is_some() { "🎤 Áudio" } else if m.photo.is_some() { "📷 Foto" } else { m.text.as_str() };
             if m.from_me {
                 format!("Você: {body}")
             } else {
@@ -438,6 +443,7 @@ fn contact_intro(ui: &mut Ui, name: &str, peer: &str, photo: Option<&str>) -> Op
 enum Tap {
     Menu,
     Play,
+    Open,
 }
 
 /// `playing` é o avanço (0 a 1) quando o áudio desta mensagem está tocando.
@@ -468,8 +474,15 @@ fn bubble(ui: &mut Ui, m: &Message, pop: Option<f64>, playing: Option<f32>) -> O
     let time = ui
         .painter()
         .layout_no_wrap(stamp, FontId::proportional(11.0), time_color);
+    // Só carrega a foto depois que o arquivo chegou (o egui guarda a falha em cache).
+    let photo = m.photo.as_ref().filter(|p| std::path::Path::new(p).exists()).map(|p| egui::Image::new(theme::photo_uri(p)));
+    let max_photo = vec2(max_text_w.min(240.0), 320.0);
     let body = match m.audio {
         Some(_) => vec2(max_text_w.min(220.0), 36.0),
+        None if m.photo.is_some() => photo
+            .as_ref()
+            .and_then(|i| i.load_and_calc_size(ui, max_photo))
+            .unwrap_or(vec2(max_photo.x, 200.0)),
         None => text.size(),
     };
     let w = body.x.max(time.size().x) + 26.0;
@@ -501,6 +514,10 @@ fn bubble(ui: &mut Ui, m: &Message, pop: Option<f64>, playing: Option<f32>) -> O
             egui::pos2(rect.right() - 13.0, rect.top() + 41.0),
         );
         theme::paint_waves(ui, waves, &a.levels, playing.unwrap_or(1.0), text_color);
+    } else if m.photo.is_some() {
+        if let Some(img) = &photo {
+            img.clone().corner_radius(CornerRadius::same(12)).paint_at(ui, egui::Rect::from_min_size(rect.min + vec2(13.0, 7.0), body));
+        }
     } else {
         ui.painter()
             .galley(rect.min + vec2(13.0, 7.0), text.clone(), text_color);
@@ -519,6 +536,8 @@ fn bubble(ui: &mut Ui, m: &Message, pop: Option<f64>, playing: Option<f32>) -> O
         Some(Tap::Menu)
     } else if resp.clicked() && m.audio.is_some() {
         Some(Tap::Play)
+    } else if resp.clicked() && m.photo.is_some() {
+        Some(Tap::Open)
     } else {
         None
     }

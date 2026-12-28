@@ -358,9 +358,22 @@ function chats(shell, peer) {
   if (!touch) input.enterKeyHint = "send";
   const grow = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight + 2, 140)}px`; };
   input.oninput = () => { drafts.set(peer, input.value); grow(); };
-  const send = el("form", { className: "send" }, input, el("button", { className: "round", ariaLabel: "Enviar", title: "Enviar" }, icon("send")));
+  const file = el("input", { type: "file", accept: "image/*", hidden: true });
+  const attach = iconButton("plus", "Enviar foto", () => file.click());
+  attach.type = "button";
+  file.onchange = async () => {
+    const chosen = file.files[0];
+    file.value = "";
+    if (!chosen) return;
+    attach.disabled = true;
+    try {
+      deliver({ key: ++sequence, to: peer, text: `📷 Foto #${await upload(chosen)}` });
+    } catch (e) { toast(e.message); }
+    attach.disabled = false;
+  };
+  const send = el("form", { className: "send" }, attach, file, input, el("button", { className: "round", ariaLabel: "Enviar", title: "Enviar" }, icon("send")));
   // Manter o foco no campo evita que o teclado do celular feche ao enviar.
-  send.querySelector("button").onpointerdown = (e) => e.preventDefault();
+  send.querySelector("button.round").onpointerdown = (e) => e.preventDefault();
   input.onkeydown = (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !touch) { e.preventDefault(); send.requestSubmit(); }
   };
@@ -395,7 +408,7 @@ function messageActions(m) {
     redraw();
   };
   return el("div", { className: "msg-actions" },
-    !/^🎤 Áudio #[0-9a-f]{32}$/.test(m.text) && button("Editar", async () => {
+    !/^(🎤 Áudio|📷 Foto) #[0-9a-f]{32}$/.test(m.text) && button("Editar", async () => {
       const text = prompt("Editar mensagem", m.text)?.trim();
       if (text && text !== m.text) await change("PUT", { text });
     }, "link"),
@@ -450,11 +463,21 @@ function fillList(list, peer) {
     const row = button("", () => go(`conversas/${n}`), n === peer ? "row on" : "row");
     const u = users.get(n), m = latest.get(n), count = unread(n);
     row.append(avatar(u?.name ?? n, u?.photo), el("span", { className: "who" }, el("b", { textContent: u?.name ?? n }),
-      el("small", { textContent: m ? m.sys ? sysText(m) : (m.from === me.username ? "Você: " : m.group ? `${nameOf(m.from)}: ` : "") + m.text : "" })),
+      el("small", { textContent: m ? m.sys ? sysText(m) : (m.from === me.username ? "Você: " : m.group ? `${nameOf(m.from)}: ` : "") + m.text.replace(PHOTO, "📷 Foto") : "" })),
       el("span", { className: "meta" }, el("time", { textContent: m ? (day(m.ts) === "Hoje" ? hour(m.ts) : day(m.ts)) : "" }),
         count > 0 && el("i", { className: "badge", textContent: count > 99 ? "99+" : count, ariaLabel: `${count} não lidas` })));
     list.append(row);
   });
+}
+
+const PHOTO = /📷 Foto #([0-9a-f]{32})$/;
+function content(text) {
+  const id = text.match(PHOTO)?.[1];
+  if (!id) return linkify(text);
+  const img = mediaNode(id, false);
+  img.className = "photo";
+  img.onclick = () => img.src && window.open(img.src);
+  return [img];
 }
 
 function fillMessages(box, peer, toBottom) {
@@ -467,12 +490,12 @@ function fillMessages(box, peer, toBottom) {
     previous = d;
     if (m.sys) { const line = el("div", { className: "day", textContent: sysText(m) }); return sep ? [sep, line] : [line]; }
     const mine = m.from === me.username;
-    const bubble = el("div", { className: mine ? "msg me" : "msg" }, m.group && !mine && el("b", { className: "author", textContent: nameOf(m.from) }), ...linkify(m.text),
+    const bubble = el("div", { className: mine ? "msg me" : "msg" }, m.group && !mine && el("b", { className: "author", textContent: nameOf(m.from) }), ...content(m.text),
       el("time", { textContent: `${m.edited ? "editada · " : ""}${hour(m.ts)}` }));
     if (mine) {
       // Toque (ou clique) na própria mensagem mostra Editar e Apagar.
       bubble.onclick = (e) => {
-        if (e.target.closest("a, audio, button") || getSelection().toString()) return;
+        if (e.target.closest("a, audio, button, img") || getSelection().toString()) return;
         editing = editing === m.id ? null : m.id;
         redraw();
       };
@@ -484,7 +507,7 @@ function fillMessages(box, peer, toBottom) {
     const status = p.failed
       ? button("Não enviada. Tentar de novo", () => { deliver(p); }, "retry")
       : el("time", { textContent: "Enviando…" });
-    nodes.push(el("div", { className: "msg me waiting" }, ...linkify(p.text), status));
+    nodes.push(el("div", { className: "msg me waiting" }, ...content(p.text), status));
   });
   if (!nodes.length) nodes.push(note("Mande a primeira mensagem."));
   box.replaceChildren(...nodes);

@@ -50,7 +50,7 @@ public class PushService extends FirebaseMessagingService {
         NotificationCompat.Builder notification = new NotificationCompat.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_notify_chat)
                 .setContentTitle(data.get("title"))
-                .setContentText(data.get("body"))
+                .setContentText(String.valueOf(data.get("body")).replaceAll("(📷 Foto) #[0-9a-f]{32}", "$1"))
                 .setAutoCancel(true)
                 .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE));
         manager.notify(from.hashCode(), notification.build());
